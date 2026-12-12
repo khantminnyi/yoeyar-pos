@@ -1,0 +1,32 @@
+export function kyat(n: number) {
+  return n.toLocaleString("en-US");
+}
+
+// 12:40 style under an hour, after that "1 နာရီ 5 မိနစ်" so it can't be read as a clock time
+export function clock(since: number, now: number) {
+  const s = Math.max(0, Math.floor((now - since) / 1000));
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}:${String(s % 60).padStart(2, "0")}`;
+  return `${Math.floor(m / 60)} နာရီ ${m % 60} မိနစ်`;
+}
+
+export function minutes(since: number, now: number) {
+  return Math.max(0, Math.floor((now - since) / 60000));
+}
+
+export function tableName(label: string, kind: "table" | "takeaway") {
+  return kind === "takeaway" ? `ပါဆယ် ${label}` : `စားပွဲ ${label}`;
+}
+
+// how long before something counts as late, in minutes
+export const LATE = { kitchen: 10, ready: 3 };
+
+export const roleName: Record<string, string> = {
+  waiter: "စားပွဲထိုး",
+  food: "မီးဖိုချောင်",
+  drink: "လက်ဖက်ရည် ကောင်တာ",
+  cashier: "ငွေကိုင်",
+  owner: "ပိုင်ရှင်",
+};
+
+export const stationName = { food: "မီးဖိုချောင်", drink: "လက်ဖက်ရည် ကောင်တာ" };

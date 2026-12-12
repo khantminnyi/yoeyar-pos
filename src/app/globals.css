@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-my), "Noto Sans Myanmar", sans-serif;
+
+  --color-ink: #17201a;
+  --color-mut: #66706a;
+  --color-line: #e3e8e5;
+  --color-line2: #cfd6d2;
+  --color-canvas: #f2f5f3;
+
+  --color-brand: #4a8a1c;
+  --color-brand-dark: #3b7114;
+  --color-brand-light: #eef5e6;
+  --color-table: #ffd84d;
+
+  /* status colours, one meaning each. ready is a bluer green than the brand so they never mix up */
+  --color-ready: #0b8a5c;
+  --color-wait: #2f63d6;
+  --color-late: #c55a11;
+  --color-late-light: #fff4eb;
+  --color-cancel: #c2261d;
+  --color-cancel-light: #fdeeec;
+  /* remarks are purple so they can't be read as the blue "waiting" */
+  --color-note: #7a35b0;
+  --color-note-light: #f4ecfb;
+  /* something went wrong and needs a person: offline, not sent, wrong pin */
+  --color-alert: #1d2733;
+
+  --radius-sm: 2px;
+  --radius: 3px;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  /* burmese stacks marks above and below, anything tighter clips them */
+  line-height: 1.8;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+button {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
