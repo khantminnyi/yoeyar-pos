@@ -99,7 +99,7 @@ export function seed(d: DB) {
         let gs = 0;
         if (it.noodle) {
           const g = Number(addGroup.run(itemId, "ခေါက်ဆွဲ", 0, gs++).lastInsertRowid);
-          it.noodle.forEach((n, ni) => addOpt.run(g, n, 0, ni === 0 ? 1 : 0, ni));
+          it.noodle.forEach((n, ni) => addOpt.run(g, n, 0, 0, ni));
         }
         if (it.tea) {
           const g = Number(addGroup.run(itemId, "အချိုအဆိမ့်", 0, gs++).lastInsertRowid);

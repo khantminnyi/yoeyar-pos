@@ -143,6 +143,19 @@ export function markReady(d: DB, lineId: string, now = Date.now()) {
   });
 }
 
+// a whole pile or ticket at once. anything already done or cancelled in the meantime
+// is skipped rather than failing the lot
+export function markReadyMany(d: DB, lineIds: string[], now = Date.now()) {
+  return tx(d, () => {
+    const done: string[] = [];
+    for (const id of new Set(lineIds)) {
+      const r = run(d, "update lines set status = 'ready', ready_at = ? where id = ? and status = 'queued'", now, id);
+      if (Number(r.changes) > 0) done.push(id);
+    }
+    return done;
+  });
+}
+
 export function undoReady(d: DB, lineId: string) {
   return tx(d, () => {
     const l = line(d, lineId);

@@ -50,6 +50,8 @@ export type TabView = {
 
 export type ReadyLine = Line & { tableLabel: string; tableKind: "table" | "takeaway"; waiterId: number | null };
 
+export type RecentLine = Line & { tableLabel: string; tableKind: "table" | "takeaway" };
+
 export type KitchenTicket = {
   tabId: number;
   round: number;
@@ -227,10 +229,12 @@ export function kitchen(d: DB, station: Station) {
   const recent = (
     d
       .prepare(
-        `${lineSelect} where l.station = ? and l.status in ('ready','served') and l.ready_at > ? order by l.ready_at desc limit 8`,
+        `select ${lineCols}, t.label || coalesce(b.part, '') tlabel, t.kind tkind from lines l
+         left join staff s on s.id = l.waiter_id join tabs b on b.id = l.tab_id join tables t on t.id = b.table_id
+         where l.station = ? and l.status in ('ready','served') and l.ready_at > ? order by l.ready_at desc limit 12`,
       )
-      .all(station, Date.now() - 10 * 60_000) as Row[]
-  ).map(toLine);
+      .all(station, Date.now() - 15 * 60_000) as Row[]
+  ).map((r): RecentLine => ({ ...toLine(r), tableLabel: r.tlabel as string, tableKind: r.tkind as "table" | "takeaway" }));
 
   const cancels = (
     d

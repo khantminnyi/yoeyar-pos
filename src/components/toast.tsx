@@ -5,11 +5,12 @@ import { chime, unlockSound, type Sound } from "@/lib/chime";
 import { isOffline } from "@/lib/live";
 import { Icon, type IconName } from "./icons";
 
-type Toast = { id: number; text: string; kind: "ok" | "info" | "alert"; icon: IconName };
+type Action = { label: string; run: () => void };
+type Toast = { id: number; text: string; kind: "ok" | "info" | "alert"; icon: IconName; action?: Action };
 type Ask = { title: string; body?: React.ReactNode; ok: string; danger?: boolean; icon?: IconName };
 
 const Ctx = createContext<{
-  toast: (text: string, opts?: { kind?: Toast["kind"]; icon?: IconName; sound?: Sound | null }) => void;
+  toast: (text: string, opts?: { kind?: Toast["kind"]; icon?: IconName; sound?: Sound | null; action?: Action }) => void;
   confirm: (a: Ask) => Promise<boolean>;
 } | null>(null);
 
@@ -30,8 +31,10 @@ export function Feedback({ children }: { children: React.ReactNode }) {
     const id = ++next.current;
     const sound = opts.sound === undefined ? (kind === "alert" ? "alert" : "ok") : opts.sound;
     if (sound) chime(sound);
-    setToasts((t) => [...t.slice(-2), { id, text, kind, icon: opts.icon ?? (kind === "alert" ? "alert" : kind === "ok" ? "checkCircle" : "bell") }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === "alert" ? 5000 : 2800);
+    const icon = opts.icon ?? (kind === "alert" ? "alert" : kind === "ok" ? "checkCircle" : "bell");
+    setToasts((t) => [...t.slice(-2), { id, text, kind, icon, action: opts.action }]);
+    // give people time to reach the undo button
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === "alert" || opts.action ? 5000 : 2800);
   }, []);
 
   // going to another screen while cut off would land on chrome's error page, so stay put and say why
@@ -61,8 +64,20 @@ export function Feedback({ children }: { children: React.ReactNode }) {
             key={t.id}
             className="anim-drop pointer-events-auto flex max-w-[90vw] items-center gap-2.5 rounded bg-alert px-5 py-3 text-lg font-semibold text-white shadow-[var(--shadow-pop)]"
           >
-            <Icon name={t.icon} size={24} className={t.kind === "ok" ? "text-[#7fe0b3]" : t.kind === "alert" ? "text-[#ffb27a]" : "text-white"} />
-            {t.text}
+            <Icon name={t.icon} size={24} className={`shrink-0 ${t.kind === "ok" ? "text-[#7fe0b3]" : t.kind === "alert" ? "text-[#ffb27a]" : "text-white"}`} />
+            <span className="min-w-0">{t.text}</span>
+            {t.action && (
+              <button
+                onClick={() => {
+                  t.action!.run();
+                  setToasts((all) => all.filter((x) => x.id !== t.id));
+                }}
+                className="-my-1 ml-2 flex h-11 shrink-0 items-center gap-1.5 rounded bg-white/15 px-3.5 text-base font-bold whitespace-nowrap"
+              >
+                <Icon name="undo" size={18} />
+                {t.action.label}
+              </button>
+            )}
           </div>
         ))}
       </div>

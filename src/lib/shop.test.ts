@@ -230,3 +230,20 @@ describe("parcel, splits and sold out choices", () => {
     fresh.close();
   });
 });
+
+describe("counter", () => {
+  it("marks a pile ready at once and skips what already moved on", () => {
+    const a = shop.openTable(d, 5, waiter);
+    const b = shop.openTable(d, 6, waiter);
+    const pala = itemId("ပလာတာ");
+    shop.sendRound(d, a, waiter, [{ id: "x", itemId: pala, qty: 2, optionIds: [] }]);
+    shop.sendRound(d, b, waiter, [
+      { id: "y", itemId: pala, qty: 1, optionIds: [] },
+      { id: "z", itemId: pala, qty: 1, optionIds: [] },
+    ]);
+    shop.markReady(d, "y");
+    shop.decideCancel(d, shop.askCancel(d, "z", 1, waiter), true, 5);
+    expect(shop.markReadyMany(d, ["x", "y", "z", "x"])).toEqual(["x"]);
+    expect([lineStatus("x"), lineStatus("y"), lineStatus("z")]).toEqual(["ready", "ready", "cancelled"]);
+  });
+});

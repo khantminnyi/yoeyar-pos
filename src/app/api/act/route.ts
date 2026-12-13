@@ -8,6 +8,7 @@ type Act =
   | { type: "send"; tabId: number; lines: shop.NewLine[] }
   | { type: "ready"; lineId: string }
   | { type: "unready"; lineId: string }
+  | { type: "readyMany"; lineIds: string[] }
   | { type: "served"; lineId: string }
   | { type: "askCancel"; lineId: string; qty: number }
   | { type: "decideCancel"; cancelId: number; accept: boolean }
@@ -36,6 +37,7 @@ const allowed: Record<Act["type"], Role[]> = {
   split: floor,
   optionSoldOut: kitchen,
   ready: kitchen,
+  readyMany: kitchen,
   unready: kitchen,
   decideCancel: kitchen,
   soldOut: kitchen,
@@ -45,23 +47,38 @@ export async function POST(req: Request) {
   const who = await me();
   if (!who) return Response.json({ error: "login" }, { status: 401 });
   const a = (await req.json()) as Act;
-  if (!allowed[a.type]?.includes(who.role)) return Response.json({ error: "not_allowed" }, { status: 403 });
+  if (!allowed[a.type]?.includes(who.role))
+    return Response.json({ error: "not_allowed" }, { status: 403 });
 
   const d = shopDb();
   try {
+    if (
+      a.type === "readyMany" &&
+      (!Array.isArray(a.lineIds) ||
+        a.lineIds.some((id) => typeof id !== "string"))
+    )
+      return Response.json({ error: "bad_request" }, { status: 400 });
     // a counter login only touches its own counter's things
     if (who.role === "food" || who.role === "drink") {
+      if (
+        a.type === "readyMany" &&
+        a.lineIds.some((id) => shop.stationOfLine(d, id) !== who.role)
+      )
+        return Response.json({ error: "not_allowed" }, { status: 403 });
       const st =
-        a.type === "ready" || a.type === "unready"
-          ? shop.stationOfLine(d, a.lineId)
-          : a.type === "decideCancel"
-            ? shop.stationOfCancel(d, a.cancelId)
-            : a.type === "soldOut"
-              ? shop.stationOfItem(d, a.itemId)
-              : a.type === "optionSoldOut"
-                ? shop.stationOfOption(d, a.optionId)
-                : who.role;
-      if (st !== who.role) return Response.json({ error: "not_allowed" }, { status: 403 });
+        a.type === "readyMany"
+          ? who.role
+          : a.type === "ready" || a.type === "unready"
+            ? shop.stationOfLine(d, a.lineId)
+            : a.type === "decideCancel"
+              ? shop.stationOfCancel(d, a.cancelId)
+              : a.type === "soldOut"
+                ? shop.stationOfItem(d, a.itemId)
+                : a.type === "optionSoldOut"
+                  ? shop.stationOfOption(d, a.optionId)
+                  : who.role;
+      if (st !== who.role)
+        return Response.json({ error: "not_allowed" }, { status: 403 });
     }
 
     let out: unknown = null;
@@ -80,6 +97,9 @@ export async function POST(req: Request) {
         break;
       case "unready":
         shop.undoReady(d, a.lineId);
+        break;
+      case "readyMany":
+        out = { done: shop.markReadyMany(d, a.lineIds) };
         break;
       case "served":
         shop.markServed(d, a.lineId, who.id);
@@ -103,7 +123,8 @@ export async function POST(req: Request) {
         shop.mergeTab(d, a.tabId, a.intoTabId);
         break;
       case "close":
-        if (!who.canClose) return Response.json({ error: "not_allowed" }, { status: 403 });
+        if (!who.canClose)
+          return Response.json({ error: "not_allowed" }, { status: 403 });
         shop.closeTab(d, a.tabId);
         break;
       case "split":
@@ -117,7 +138,10 @@ export async function POST(req: Request) {
     return Response.json({ ok: true, ...(out as object) });
   } catch (e) {
     if (e instanceof shop.ShopError) {
-      return Response.json({ error: e.code, extra: e.extra ?? null }, { status: 409 });
+      return Response.json(
+        { error: e.code, extra: e.extra ?? null },
+        { status: 409 },
+      );
     }
     throw e;
   }
