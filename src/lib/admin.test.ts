@@ -56,7 +56,7 @@ describe("staff and tables", () => {
   });
 
   it("only takes 4 digit pins", () => {
-    expect(() => admin.saveStaff(d, { name: "test", role: "waiter", active: true, pin: "12" })).toThrow("4 digits");
+    expect(() => admin.saveStaff(d, { name: "test", role: "waiter", active: true, canClose: false, pin: "12" })).toThrow("4 digits");
   });
 
   it("won't remove the last table while it's in use", () => {

@@ -15,7 +15,9 @@ type Act =
   | { type: "note"; tabId: number; note: string | null }
   | { type: "move"; tabId: number; toTableId: number }
   | { type: "merge"; tabId: number; intoTabId: number }
-  | { type: "close"; tabId: number };
+  | { type: "close"; tabId: number }
+  | { type: "split"; tabId: number }
+  | { type: "optionSoldOut"; optionId: number; soldOut: boolean };
 
 const floor: Role[] = ["waiter", "cashier", "owner"];
 const kitchen: Role[] = ["food", "drink", "owner"];
@@ -29,7 +31,10 @@ const allowed: Record<Act["type"], Role[]> = {
   note: floor,
   move: floor,
   merge: floor,
-  close: ["cashier", "owner"],
+  // who can close is per person (owner always, others if ticked in the editor), checked below
+  close: ["waiter", "cashier", "owner"],
+  split: floor,
+  optionSoldOut: kitchen,
   ready: kitchen,
   unready: kitchen,
   decideCancel: kitchen,
@@ -53,7 +58,9 @@ export async function POST(req: Request) {
             ? shop.stationOfCancel(d, a.cancelId)
             : a.type === "soldOut"
               ? shop.stationOfItem(d, a.itemId)
-              : who.role;
+              : a.type === "optionSoldOut"
+                ? shop.stationOfOption(d, a.optionId)
+                : who.role;
       if (st !== who.role) return Response.json({ error: "not_allowed" }, { status: 403 });
     }
 
@@ -96,7 +103,14 @@ export async function POST(req: Request) {
         shop.mergeTab(d, a.tabId, a.intoTabId);
         break;
       case "close":
+        if (!who.canClose) return Response.json({ error: "not_allowed" }, { status: 403 });
         shop.closeTab(d, a.tabId);
+        break;
+      case "split":
+        out = { tabId: shop.splitTab(d, a.tabId, who.id) };
+        break;
+      case "optionSoldOut":
+        shop.setOptionSoldOut(d, a.optionId, a.soldOut);
         break;
     }
     changed();

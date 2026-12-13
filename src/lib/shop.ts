@@ -56,7 +56,7 @@ export function newTakeaway(d: DB, waiterId: number, now = Date.now()) {
   });
 }
 
-export type NewLine = { id: string; itemId: number; qty: number; optionIds: number[]; note?: string | null };
+export type NewLine = { id: string; itemId: number; qty: number; optionIds: number[]; note?: string | null; parcel?: boolean };
 
 // lines carry ids made on the tablet, so sending the same round twice
 // (bad wifi, double tap) only stores it once
@@ -73,7 +73,7 @@ export function sendRound(d: DB, tabId: number, waiterId: number, lines: NewLine
       if (!Number.isInteger(l.qty) || l.qty < 1) throw new ShopError("bad_qty", "bad quantity");
       const item = one(
         d,
-        `select i.id, i.name, i.price, i.sold_out, c.station from items i
+        `select i.id, i.name, i.price, i.parcel_extra, i.sold_out, c.station from items i
          join categories c on c.id = i.category_id where i.id = ? and i.active = 1`,
         l.itemId,
       );
@@ -83,15 +83,17 @@ export function sendRound(d: DB, tabId: number, waiterId: number, lines: NewLine
       const picked: PickedOption[] = l.optionIds.map((oid) => {
         const o = one(
           d,
-          `select o.name, o.price, o.is_default, g.name gname from options o
+          `select o.name, o.price, o.is_default, o.sold_out, g.name gname from options o
            join option_groups g on g.id = o.group_id where o.id = ? and g.item_id = ?`,
           oid,
           l.itemId,
         );
         if (!o) throw new ShopError("bad_option", "option does not belong to item");
+        if (o.sold_out) soldOut.push(`${item.name} (${o.name})`);
         return { group: o.gname as string, name: o.name as string, price: o.price as number, isDefault: !!o.is_default };
       });
-      const unit = (item.price as number) + picked.reduce((s, o) => s + o.price, 0);
+      // parcel can cost more (cup, bag), so the extra is part of the line's price
+      const unit = (item.price as number) + picked.reduce((s, o) => s + o.price, 0) + (l.parcel ? (item.parcel_extra as number) : 0);
       return { l, item, picked, unit };
     });
     if (soldOut.length) throw new ShopError("sold_out", "sold out", soldOut);
@@ -100,8 +102,8 @@ export function sendRound(d: DB, tabId: number, waiterId: number, lines: NewLine
     for (const p of prepared) {
       run(
         d,
-        `insert into lines (id, tab_id, round, item_id, name, station, qty, unit_price, options, note, waiter_id, created_at)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `insert into lines (id, tab_id, round, item_id, name, station, qty, unit_price, options, note, parcel, waiter_id, created_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         p.l.id,
         tabId,
         round,
@@ -112,6 +114,7 @@ export function sendRound(d: DB, tabId: number, waiterId: number, lines: NewLine
         p.unit,
         JSON.stringify(p.picked),
         p.l.note?.trim() || null,
+        p.l.parcel ? 1 : 0,
         waiterId,
         now,
       );
@@ -192,6 +195,44 @@ export function setSoldOut(d: DB, itemId: number, soldOut: boolean) {
   run(d, "update items set sold_out = ? where id = ?", soldOut ? 1 : 0, itemId);
 }
 
+// two groups at one table get their own orders: 1က, 1ခ, ...
+const parts = ["က", "ခ", "ဂ", "ဃ", "င", "စ", "ဆ", "ဇ", "ဈ", "ည"];
+
+export function splitTab(d: DB, tabId: number, waiterId: number, now = Date.now()) {
+  return tx(d, () => {
+    const tab = one(d, "select b.table_id, b.status, b.part, t.kind from tabs b join tables t on t.id = b.table_id where b.id = ?", tabId);
+    if (!tab || tab.status !== "open") throw new ShopError("tab_closed", "table is not open");
+    if (tab.kind !== "table") throw new ShopError("no_split", "takeaway can't be split");
+    const tableId = tab.table_id as number;
+    if (!tab.part) run(d, "update tabs set part = ? where id = ?", freePart(d, tableId, now), tabId);
+    const next = freePart(d, tableId, now);
+    return Number(run(d, "insert into tabs (table_id, waiter_id, opened_at, part) values (?, ?, ?, ?)", tableId, waiterId, now, next).lastInsertRowid);
+  });
+}
+
+// a letter stays with its group until they leave, even if the other group goes first,
+// so tickets already on the counter don't change name. skip letters used here in the
+// last few hours too, or the counter's done list could show two different 1က
+function freePart(d: DB, tableId: number, now: number) {
+  const taken = (since: number) =>
+    new Set(
+      (
+        d
+          .prepare("select part from tabs where table_id = ? and part is not null and (status = 'open' or closed_at > ?)")
+          .all(tableId, since) as { part: string }[]
+      ).map((r) => r.part),
+    );
+  const recent = taken(now - 6 * 3600_000);
+  const open = taken(now);
+  const next = parts.find((p) => !recent.has(p)) ?? parts.find((p) => !open.has(p));
+  if (!next) throw new ShopError("too_many", "too many parts");
+  return next;
+}
+
+export function setOptionSoldOut(d: DB, optionId: number, soldOut: boolean) {
+  run(d, "update options set sold_out = ? where id = ?", soldOut ? 1 : 0, optionId);
+}
+
 export function setTabNote(d: DB, tabId: number, note: string | null) {
   run(d, "update tabs set note = ? where id = ?", note?.trim() || null, tabId);
 }
@@ -205,7 +246,8 @@ export function moveTab(d: DB, tabId: number, toTableId: number) {
     const tab = one(d, "select table_id, status from tabs where id = ?", tabId);
     if (!tab || tab.status !== "open") throw new ShopError("tab_closed", "table is not open");
     if (openTabFor(d, toTableId)) throw new ShopError("table_busy", "that table is taken");
-    run(d, "update tabs set table_id = ? where id = ?", toTableId, tabId);
+    // a split part moving to its own table is just that table now
+    run(d, "update tabs set table_id = ?, part = null where id = ?", toTableId, tabId);
     retireTakeaway(d, tab.table_id as number);
   });
 }
@@ -228,6 +270,8 @@ export function mergeTab(d: DB, fromTabId: number, intoTabId: number, now = Date
 
 export function closeTab(d: DB, tabId: number, now = Date.now()) {
   return tx(d, () => {
+    const tab = one(d, "select status from tabs where id = ?", tabId);
+    if (!tab || tab.status !== "open") throw new ShopError("tab_closed", "table is not open");
     const waiting = one(d, "select count(*) c from lines where tab_id = ? and status in ('queued','ready')", tabId)!.c as number;
     if (waiting > 0) throw new ShopError("not_done", "food still coming", waiting);
     run(d, "update tabs set status = 'closed', closed_at = ? where id = ?", now, tabId);
@@ -249,5 +293,11 @@ export function stationOfCancel(d: DB, cancelId: number) {
 export function stationOfItem(d: DB, itemId: number) {
   const r = one(d, "select c.station from items i join categories c on c.id = i.category_id where i.id = ?", itemId);
   if (!r) throw new ShopError("no_item", "item not found");
+  return r.station as Station;
+}
+
+export function stationOfOption(d: DB, optionId: number) {
+  const r = one(d, "select c.station from options o join option_groups g on g.id = o.group_id join items i on i.id = g.item_id join categories c on c.id = i.category_id where o.id = ?", optionId);
+  if (!r) throw new ShopError("no_option", "option not found");
   return r.station as Station;
 }

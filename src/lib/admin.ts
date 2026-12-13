@@ -17,17 +17,18 @@ export type EditItem = {
   categoryId: number;
   name: string;
   price: number;
+  parcelExtra: number;
   popular: boolean;
   active: boolean;
   groups: EditGroup[];
 };
-export type EditStaff = { id?: number; name: string; role: Role; active: boolean; pin?: string };
+export type EditStaff = { id?: number; name: string; role: Role; active: boolean; canClose: boolean; pin?: string };
 
 export type AdminView = {
   categories: { id: number; name: string; station: Station }[];
   items: (EditItem & { id: number })[];
   notes: { id: number; station: Station; text: string }[];
-  staff: { id: number; name: string; role: Role; active: boolean }[];
+  staff: { id: number; name: string; role: Role; active: boolean; canClose: boolean; pin: string }[];
   tables: { id: number; label: string; busy: boolean }[];
 };
 
@@ -46,6 +47,7 @@ export function view(d: DB): AdminView {
       categoryId: r.category_id as number,
       name: r.name as string,
       price: r.price as number,
+      parcelExtra: r.parcel_extra as number,
       popular: !!r.popular,
       active: !!r.active,
       groups: groups
@@ -64,11 +66,13 @@ export function view(d: DB): AdminView {
       station: r.station as Station,
       text: r.text as string,
     })),
-    staff: all(d, "select id, name, role, active from staff order by active desc, role, name").map((r) => ({
+    staff: all(d, "select id, name, role, active, can_close, pin from staff order by active desc, role, name").map((r) => ({
       id: r.id as number,
       name: r.name as string,
       role: r.role as Role,
       active: !!r.active,
+      canClose: r.role === "owner" || !!r.can_close,
+      pin: r.pin as string,
     })),
     tables: all(
       d,
@@ -112,6 +116,7 @@ export function saveItem(d: DB, it: EditItem) {
   return tx(d, () => {
     const name = needName(it.name);
     const price = needPrice(it.price);
+    const parcel = needPrice(it.parcelExtra ?? 0);
     if (!one(d, "select 1 from categories where id = ?", it.categoryId)) throw new ShopError("no_category", "category not found");
     for (const g of it.groups) {
       needName(g.name);
@@ -125,12 +130,12 @@ export function saveItem(d: DB, it: EditItem) {
 
     let id = it.id;
     if (id) {
-      run(d, "update items set category_id = ?, name = ?, price = ?, popular = ?, active = ? where id = ?",
-        it.categoryId, name, price, it.popular ? 1 : 0, it.active ? 1 : 0, id);
+      run(d, "update items set category_id = ?, name = ?, price = ?, parcel_extra = ?, popular = ?, active = ? where id = ?",
+        it.categoryId, name, price, parcel, it.popular ? 1 : 0, it.active ? 1 : 0, id);
     } else {
       id = Number(
-        run(d, "insert into items (category_id, name, price, popular, active, sort) values (?, ?, ?, ?, ?, ?)",
-          it.categoryId, name, price, it.popular ? 1 : 0, it.active ? 1 : 0, nextSort(d, "items", "category_id = ?", it.categoryId)).lastInsertRowid,
+        run(d, "insert into items (category_id, name, price, parcel_extra, popular, active, sort) values (?, ?, ?, ?, ?, ?, ?)",
+          it.categoryId, name, price, parcel, it.popular ? 1 : 0, it.active ? 1 : 0, nextSort(d, "items", "category_id = ?", it.categoryId)).lastInsertRowid,
       );
     }
 
@@ -188,11 +193,11 @@ export function saveStaff(d: DB, s: EditStaff) {
     if (!roles.includes(s.role)) throw new ShopError("bad_role", "bad role");
     if (s.pin !== undefined && !/^\d{4}$/.test(s.pin)) throw new ShopError("bad_pin", "pin must be 4 digits");
     if (s.id) {
-      run(d, "update staff set name = ?, role = ?, active = ? where id = ?", name, s.role, s.active ? 1 : 0, s.id);
+      run(d, "update staff set name = ?, role = ?, active = ?, can_close = ? where id = ?", name, s.role, s.active ? 1 : 0, s.canClose ? 1 : 0, s.id);
       if (s.pin) run(d, "update staff set pin = ? where id = ?", s.pin, s.id);
     } else {
       if (!s.pin) throw new ShopError("bad_pin", "new staff needs a pin");
-      s.id = Number(run(d, "insert into staff (name, pin, role, active) values (?, ?, ?, ?)", name, s.pin, s.role, s.active ? 1 : 0).lastInsertRowid);
+      s.id = Number(run(d, "insert into staff (name, pin, role, active, can_close) values (?, ?, ?, ?, ?)", name, s.pin, s.role, s.active ? 1 : 0, s.canClose ? 1 : 0).lastInsertRowid);
     }
     // never lock everyone out of this screen
     if (!one(d, "select 1 from staff where role = 'owner' and active = 1")) throw new ShopError("last_owner", "need one owner");

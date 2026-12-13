@@ -3,11 +3,12 @@
 @theme {
   --font-sans: var(--font-my), "Noto Sans Myanmar", sans-serif;
 
-  --color-ink: #17201a;
-  --color-mut: #66706a;
-  --color-line: #e3e8e5;
-  --color-line2: #cfd6d2;
-  --color-canvas: #f2f5f3;
+  --color-ink: #1d2621;
+  --color-mut: #5c6761;
+  --color-faint: #9aa59f;
+  --color-line: #e2e8e4;
+  --color-line2: #ccd5d0;
+  --color-canvas: #edf1ee;
 
   --color-brand: #4a8a1c;
   --color-brand-dark: #3b7114;
@@ -16,6 +17,8 @@
 
   /* status colours, one meaning each. ready is a bluer green than the brand so they never mix up */
   --color-ready: #0b8a5c;
+  --color-ready-light: #e2f3eb;
+  --color-wait-light: #e8eefc;
   --color-wait: #2f63d6;
   --color-late: #c55a11;
   --color-late-light: #fff4eb;
@@ -27,13 +30,20 @@
   /* something went wrong and needs a person: offline, not sent, wrong pin */
   --color-alert: #1d2733;
 
-  --radius-sm: 2px;
-  --radius: 3px;
+  --radius-sm: 3px;
+  --radius: 4px;
+  --shadow-card: 0 1px 2px rgb(20 40 30 / 0.06), 0 1px 0 rgb(20 40 30 / 0.03);
+  --shadow-pop: 0 12px 40px rgb(20 40 30 / 0.18);
 }
 
 html,
 body {
   height: 100%;
+}
+
+/* tablets are read at arm's length in a busy room, so everything is a size up */
+html {
+  font-size: 17px;
 }
 
 body {
@@ -45,11 +55,52 @@ body {
   overscroll-behavior: none;
 }
 
-button {
+button,
+a {
   cursor: pointer;
   touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* no hover on a tablet, so a press has to show itself */
+button:not(:disabled):active,
+a:active {
+  filter: brightness(0.94);
+  transform: scale(0.985);
+}
+
+input {
+  font-size: 1rem;
 }
 
 .num {
   font-variant-numeric: tabular-nums;
+}
+
+/* short and quick, nothing that makes a busy waiter wait */
+@keyframes fade {
+  from { opacity: 0; }
+}
+@keyframes pop {
+  from { opacity: 0; transform: scale(0.96) translateY(6px); }
+}
+@keyframes drop {
+  from { opacity: 0; transform: translateY(-12px); }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(8px); }
+}
+@keyframes flash {
+  0% { background-color: var(--color-brand-light); }
+}
+.anim-fade { animation: fade 0.15s ease-out; }
+.anim-pop { animation: pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+.anim-drop { animation: drop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.1); }
+.anim-in { animation: rise 0.2s ease-out; }
+.anim-flash { animation: flash 0.9s ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-fade, .anim-pop, .anim-drop, .anim-in, .anim-flash { animation: none; }
 }

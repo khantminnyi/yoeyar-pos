@@ -155,7 +155,7 @@ function CancelRow({ c }: { c: CancelAsk }) {
           {failed && " · မရဘူး၊ ပြန်နှိပ်ပါ"}
         </span>
         {c.askedBy && <span className="text-[13px] text-mut"> · {c.askedBy}</span>}
-        <Chips options={c.options} note={c.note} />
+        <Chips options={c.options} note={c.note} parcel={c.parcel} />
       </span>
       <button
         disabled={busy}
@@ -218,7 +218,7 @@ function Ticket({ t, now }: { t: KitchenTicket; now: number }) {
             <span className="num text-xl font-bold">{l.qty}</span>
             <span className="min-w-0">
               <span className="block text-[17px] leading-[1.7] font-semibold">{l.name}</span>
-              <Chips options={l.options} note={l.note} big />
+              <Chips options={l.options} note={l.note} parcel={l.parcel} big />
               {l.pendingCancel > 0 && (
                 <span className="mt-0.5 flex items-center gap-1 text-[13px] font-semibold text-cancel">
                   <Icon name="bell" size={14} />
@@ -242,7 +242,7 @@ function ByItem({ tickets, now }: { tickets: KitchenTicket[]; now: number }) {
   const piles = new Map<string, { sample: Line; parts: { line: Line; t: KitchenTicket }[] }>();
   for (const t of tickets) {
     for (const l of t.lines) {
-      const key = `${l.itemId}|${l.options.map((o) => o.name).sort().join(",")}|${l.note ?? ""}`;
+      const key = `${l.itemId}|${l.options.map((o) => o.name).sort().join(",")}|${l.note ?? ""}|${l.parcel ? "p" : ""}`;
       const p = piles.get(key) ?? { sample: l, parts: [] };
       p.parts.push({ line: l, t });
       piles.set(key, p);
@@ -260,7 +260,7 @@ function ByItem({ tickets, now }: { tickets: KitchenTicket[]; now: number }) {
               <span className="num min-w-12 rounded bg-ink px-2 text-center text-2xl leading-[1.7] font-bold text-white">{total}</span>
               <div className="min-w-0 flex-1">
                 <p className="text-lg leading-[1.7] font-bold">{p.sample.name}</p>
-                <Chips options={p.sample.options} note={p.sample.note} big />
+                <Chips options={p.sample.options} note={p.sample.note} parcel={p.sample.parcel} big />
               </div>
               <span className={`num flex items-center gap-1 text-[14px] font-semibold ${late ? "text-late" : "text-mut"}`}>
                 <Icon name="clock" size={14} />
@@ -326,21 +326,28 @@ function Recent({ lines }: { lines: Line[] }) {
 function SoldOut({ station, onClose }: { station: "food" | "drink"; onClose: () => void }) {
   const { data } = useLive<Menu>("/api/view?v=menu");
   const items = data?.items.filter((i) => i.station === station) ?? [];
+  const chip = (out: boolean) =>
+    `flex h-12 items-center gap-1.5 rounded border px-3 font-semibold whitespace-nowrap ${out ? "border-ink bg-ink text-white" : "border-line2 bg-white"}`;
   return (
-    <Sheet title="ကုန်သွားတဲ့ အမယ်" onClose={onClose} width={720}>
-      <p className="mb-3 text-[14px] text-mut">နှိပ်လိုက်ရင် စားပွဲထိုးတွေ မှာလို့ မရတော့ဘူး။ ပြန်ရလာရင် ထပ်နှိပ်ပါ</p>
-      <div className="grid grid-cols-3 gap-2">
+    <Sheet title="ကုန်သွားတဲ့ အမယ်" onClose={onClose} width={820}>
+      <p className="mb-3 text-mut">နှိပ်ထားတာ စားပွဲထိုးတွေ မှာလို့ မရဘူး။ တစ်မျိုးတည်း ကုန်ရင် ဘေးက အမျိုးအစားကို နှိပ်။ ပြန်ရလာရင် ပြန်နှိပ်ပါ</p>
+      <div className="divide-y divide-line">
         {items.map((i) => (
-          <button
-            key={i.id}
-            onClick={() => act({ type: "soldOut", itemId: i.id, soldOut: !i.soldOut })}
-            className={`flex items-center justify-between rounded border px-3 py-2 text-left font-semibold ${
-              i.soldOut ? "border-ink bg-ink text-white" : "border-line2"
-            }`}
-          >
-            <span className={i.soldOut ? "line-through" : ""}>{i.name}</span>
-            {i.soldOut && <Icon name="ban" size={18} />}
-          </button>
+          <div key={i.id} className="flex flex-wrap items-center gap-2 py-2">
+            <button onClick={() => act({ type: "soldOut", itemId: i.id, soldOut: !i.soldOut })} className={`${chip(i.soldOut)} min-w-44 text-lg`}>
+              {i.soldOut && <Icon name="ban" size={18} />}
+              <span className={i.soldOut ? "line-through" : ""}>{i.name}</span>
+            </button>
+            {!i.soldOut &&
+              i.groups.flatMap((g) =>
+                g.options.map((o) => (
+                  <button key={o.id} onClick={() => act({ type: "optionSoldOut", optionId: o.id, soldOut: !o.soldOut })} className={chip(o.soldOut)}>
+                    {o.soldOut && <Icon name="ban" size={16} />}
+                    <span className={o.soldOut ? "line-through" : ""}>{o.name}</span>
+                  </button>
+                )),
+              )}
+          </div>
         ))}
       </div>
     </Sheet>

@@ -6,7 +6,7 @@ import { db } from "./db";
 import { seed } from "./seed";
 
 export type Role = "waiter" | "food" | "drink" | "cashier" | "owner";
-export type Me = { id: number; name: string; role: Role };
+export type Me = { id: number; name: string; role: Role; canClose: boolean };
 
 const COOKIE = "yy";
 
@@ -51,17 +51,19 @@ export async function me(): Promise<Me | null> {
   if (!raw) return null;
   const [id, sig] = raw.split(".");
   if (!id || !sig || sign(id) !== sig) return null;
-  const s = shopDb().prepare("select id, name, role from staff where id = ? and active = 1").get(Number(id)) as Me | undefined;
+  const s = shopDb().prepare("select id, name, role, can_close from staff where id = ? and active = 1").get(Number(id)) as
+    | { id: number; name: string; role: Role; can_close: number }
+    | undefined;
   if (!s) return null;
   if (s.role !== "owner" && (await isRemote())) return null;
-  return { id: s.id, name: s.name, role: s.role };
+  return { id: s.id, name: s.name, role: s.role, canClose: s.role === "owner" || !!s.can_close };
 }
 
 export async function logIn(staffId: number, pin: string): Promise<Me | null> {
   const t = tries.get(staffId);
   if (t && t.until > Date.now()) return null;
-  const s = shopDb().prepare("select id, name, role, pin from staff where id = ? and active = 1").get(staffId) as
-    | (Me & { pin: string })
+  const s = shopDb().prepare("select id, name, role, pin, can_close from staff where id = ? and active = 1").get(staffId) as
+    | (Me & { pin: string; can_close: number })
     | undefined;
   if (!s || s.pin !== pin) {
     const n = (t?.n ?? 0) + 1;
@@ -76,7 +78,7 @@ export async function logIn(staffId: number, pin: string): Promise<Me | null> {
     path: "/",
     maxAge: 60 * 60 * 24 * 60,
   });
-  return { id: s.id, name: s.name, role: s.role };
+  return { id: s.id, name: s.name, role: s.role, canClose: s.role === "owner" || !!s.can_close };
 }
 
 export async function logOut() {

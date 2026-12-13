@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="my">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>ရိုးရာ</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+    background: #edf1ee; color: #1d2621; line-height: 1.9; text-align: center; padding: 24px;
+    font-family: "Noto Sans Myanmar", "Myanmar Text", sans-serif;
+  }
+  h1 { font-size: 26px; margin: 0; }
+  p { font-size: 18px; color: #5c6761; margin: 0; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; background: #4a8a1c; animation: blink 1.2s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  button { margin-top: 12px; height: 56px; padding: 0 28px; font: inherit; font-size: 18px; font-weight: 700;
+    border: 0; border-radius: 4px; background: #4a8a1c; color: #fff; }
+</style>
+</head>
+<body>
+  <div class="dot"></div>
+  <h1>လိုင်းပြတ်နေတယ်</h1>
+  <p>ဆိုင်ဝိုင်ဖိုင် ချိတ်ထားလား စစ်ပါ။ ပြန်ရတာနဲ့ သူ့ဘာသာ ပြန်ပွင့်လာမယ်။<br>မပို့ရသေးတဲ့ အော်ဒါတွေ မပျောက်ဘူး။</p>
+  <button onclick="location.reload()">ပြန်စမ်းမယ်</button>
+  <script>
+    setInterval(function () {
+      fetch("/offline.html", { cache: "no-store" }).then(function (r) { if (r.ok) location.reload(); }, function () {});
+    }, 3000);
+  </script>
+</body>
+</html>

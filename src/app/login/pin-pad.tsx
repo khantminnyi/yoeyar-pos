@@ -34,10 +34,10 @@ export function PinPad({ staff }: { staff: { id: number; name: string; role: str
   }
 
   return (
-    <main className="grid h-full grid-cols-[1fr_420px] bg-white">
-      <section className="overflow-auto border-r border-line p-8">
-        <h1 className="text-2xl font-bold text-brand-dark">ရိုးရာ</h1>
-        <p className="mb-5 text-mut">ကိုယ့်နာမယ် နှိပ်ပါ</p>
+    <main className="grid h-full grid-cols-[1fr_440px] bg-white">
+      <section className="overflow-auto border-r border-line bg-canvas p-8">
+        <h1 className="text-3xl leading-[1.7] font-bold text-brand-dark">ရိုးရာ</h1>
+        <p className="mb-5 text-lg text-mut">ကိုယ့်နာမည် နှိပ်ပါ</p>
         <div className="grid grid-cols-3 gap-3">
           {staff.map((s) => (
             <button
@@ -47,16 +47,16 @@ export function PinPad({ staff }: { staff: { id: number; name: string; role: str
                 setPin("");
                 setWrong(false);
               }}
-              className={`flex items-center gap-3 rounded border px-4 py-3 text-left ${
-                who?.id === s.id ? "border-brand bg-brand-light shadow-[inset_0_0_0_1px_var(--color-brand)]" : "border-line bg-white"
+              className={`flex min-h-20 items-center gap-3 rounded px-4 py-3 text-left ${
+                who?.id === s.id ? "bg-brand-light ring-[3px] ring-brand" : "bg-white shadow-[var(--shadow-card)]"
               }`}
             >
-              <span className="flex h-10 w-10 items-center justify-center rounded bg-canvas text-mut">
-                <Icon name="user" />
+              <span className="flex h-12 w-12 items-center justify-center rounded bg-canvas text-mut">
+                <Icon name="user" size={24} />
               </span>
               <span>
                 <span className="block text-lg font-semibold">{s.name}</span>
-                <span className="block text-[13px] text-mut">{roleName[s.role]}</span>
+                <span className="block text-[15px] text-mut">{roleName[s.role]}</span>
               </span>
             </button>
           ))}
@@ -64,19 +64,19 @@ export function PinPad({ staff }: { staff: { id: number; name: string; role: str
       </section>
 
       <section className="flex flex-col items-center justify-center gap-5 p-8">
-        <p className="text-lg font-semibold">{who ? who.name : "နာမယ် အရင်ရွေးပါ"}</p>
+        <p className="text-2xl font-semibold">{who ? who.name : "နာမည် အရင်ရွေးပါ"}</p>
         <div className="flex gap-3">
           {[0, 1, 2, 3].map((i) => (
             <span
               key={i}
-              className={`h-4 w-4 rounded-full border-2 ${wrong ? "border-alert bg-alert" : "border-ink"} ${i < pin.length ? "bg-ink" : ""}`}
+              className={`h-5 w-5 rounded-full border-2 ${wrong ? "border-alert bg-alert" : "border-ink"} ${i < pin.length ? "bg-ink" : ""}`}
             />
           ))}
         </div>
-        <p className={`min-h-7 text-[14px] font-semibold ${wrong ? "text-alert" : "text-transparent"}`}>
+        <p className={`min-h-8 font-semibold ${wrong ? "text-alert" : "text-transparent"}`}>
           နံပါတ် မှားနေတယ်
         </p>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-3 gap-2.5">
           {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((k) => (
             <Key key={k} onClick={() => press(k)} disabled={!who}>
               {k}
@@ -87,7 +87,7 @@ export function PinPad({ staff }: { staff: { id: number; name: string; role: str
             {0}
           </Key>
           <Key onClick={() => setPin(pin.slice(0, -1))} disabled={!who || !pin}>
-            <Icon name="back" size={22} />
+            <Icon name="back" size={28} />
           </Key>
         </div>
       </section>
@@ -99,7 +99,7 @@ function Key({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement
   return (
     <button
       {...rest}
-      className="flex h-[72px] w-[88px] items-center justify-center rounded border border-line2 bg-white text-2xl font-semibold disabled:opacity-40 active:bg-brand-light"
+      className="num flex h-20 w-24 items-center justify-center rounded bg-canvas text-3xl font-semibold disabled:opacity-40 active:bg-brand-light"
     >
       {children}
     </button>

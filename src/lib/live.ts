@@ -2,6 +2,10 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+// shared across the page so links can refuse to go anywhere while the server is out of reach
+let cutOff = false;
+export const isOffline = () => cutOff;
+
 export class ActError extends Error {
   constructor(public code: string, public extra: unknown) {
     super(code);
@@ -46,14 +50,19 @@ export function useLive<T>(url: string | null) {
         if (!alive || n !== asked) return;
         setData(json);
         setOnline(true);
+        cutOff = false;
       } catch {
+        cutOff = true;
         if (alive) setOnline(false);
       }
     };
     const es = new EventSource("/api/live");
     es.onmessage = () => void load();
     // EventSource reconnects by itself, we only show that we're cut off
-    es.onerror = () => setOnline(false);
+    es.onerror = () => {
+      cutOff = true;
+      setOnline(false);
+    };
     return () => {
       alive = false;
       es.close();

@@ -16,12 +16,36 @@ const paths = {
     </>
   ),
   list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
-  move: <path d="M4 9h13l-4-4M20 15H7l4 4" />,
-  merge: <path d="M6 4v5a5 5 0 0 0 5 5h1M18 4v5a5 5 0 0 1-5 5M12 14v6" />,
+  // swap arrows, "go to another table"
+  move: <path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5" />,
+  // two lines joining into one
+  merge: <path d="M5 4l7 8 7-8M12 12v8" />,
+  // speech bubble, "tell the kitchen something"
   note: (
     <>
-      <path d="M5 4h14v12l-4 4H5z" />
-      <path d="M9 9h6M9 13h4" />
+      <path d="M4 5h16v11H10l-4 4v-4H4z" />
+      <path d="M8 9.5h8M8 12.5h5" />
+    </>
+  ),
+  // pot with steam, "being made"
+  pot: (
+    <>
+      <path d="M4 11h16v3a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6z" />
+      <path d="M2 11h20M9 4.5c-.8.8-.8 2 0 3M14 4.5c-.8.8-.8 2 0 3" />
+    </>
+  ),
+  // serving cover, "ready to carry out"
+  cloche: <path d="M3 18h18M5 18a7 7 0 0 1 14 0M12 8.5V11M10 8.5h4" />,
+  checkCircle: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M8 12.5l2.8 2.8L16.5 9.5" />
+    </>
+  ),
+  xCircle: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9 9l6 6M15 9l-6 6" />
     </>
   ),
   bell: (
@@ -43,7 +67,6 @@ const paths = {
       <path d="M9 8a3 3 0 0 1 6 0" />
     </>
   ),
-  tray: <path d="M3 15h18M5 15a7 7 0 0 1 14 0M12 6v2M2 19h20" />,
   user: (
     <>
       <circle cx="12" cy="8" r="4" />
@@ -59,6 +82,19 @@ const paths = {
     <>
       <circle cx="12" cy="12" r="3" />
       <path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" />
+    </>
+  ),
+  alert: (
+    <>
+      <path d="M12 3.5L22 20H2z" />
+      <path d="M12 10v4.5M12 17.5h.01" />
+    </>
+  ),
+  menu: <path d="M4 6h16M4 12h16M4 18h16" />,
+  split: <path d="M12 4v6M12 10l-6 6v4M12 10l6 6v4" />,
+  dine: (
+    <>
+      <path d="M7 3v7a2 2 0 0 0 4 0V3M9 10v11M17 3c-2 1-3 4-3 7h3v11" />
     </>
   ),
   undo: <path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />,
@@ -83,7 +119,7 @@ export function Icon({ name, size = 18, className }: { name: IconName; size?: nu
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.9}
+      strokeWidth={2}
       strokeLinecap="round"
       strokeLinejoin="round"
       className={`shrink-0 ${className ?? ""}`}

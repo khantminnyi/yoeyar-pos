@@ -10,10 +10,10 @@ export async function GET(req: Request) {
 
   switch (q.get("v")) {
     case "board":
-      return Response.json({ tables: views.board(d), ready: views.ready(d) });
+      return Response.json({ tables: views.board(d), ready: views.ready(d), decided: views.decisions(d, who.id) });
     case "tab": {
       const t = views.tab(d, Number(q.get("id")));
-      return t ? Response.json({ tab: t, ready: views.ready(d) }) : Response.json({ error: "closed" }, { status: 404 });
+      return t ? Response.json({ tab: t, ready: views.ready(d), decided: views.decisions(d, who.id) }) : Response.json({ error: "closed" }, { status: 404 });
     }
     case "kitchen": {
       const asked = q.get("station") === "drink" ? "drink" : "food";

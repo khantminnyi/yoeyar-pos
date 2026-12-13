@@ -118,7 +118,28 @@ export function openDb(file: string): DB {
   const db = new DatabaseSync(file);
   db.exec("pragma journal_mode = wal; pragma foreign_keys = on; pragma busy_timeout = 3000;");
   db.exec(schema);
+  migrate(db);
   return db;
+}
+
+// columns added after the first install. sqlite has no "add column if not exists",
+// so look before adding
+const added: [table: string, column: string, type: string][] = [
+  ["items", "parcel_extra", "integer not null default 0"],
+  ["options", "sold_out", "integer not null default 0"],
+  ["staff", "can_close", "integer not null default 0"],
+  ["tabs", "part", "text"],
+  ["lines", "parcel", "integer not null default 0"],
+];
+
+function migrate(db: DB) {
+  for (const [table, column, type] of added) {
+    const cols = db.prepare(`pragma table_info(${table})`).all() as { name: string }[];
+    if (cols.some((c) => c.name === column)) continue;
+    db.exec(`alter table ${table} add column ${column} ${type}`);
+    // cashiers could always close tables before this was a setting, don't take it away on upgrade
+    if (column === "can_close") db.exec("update staff set can_close = 1 where role = 'cashier'");
+  }
 }
 
 // next dev reloads modules, so keep one connection on globalThis

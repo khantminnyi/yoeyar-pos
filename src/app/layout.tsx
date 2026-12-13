@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Noto_Sans_Myanmar } from "next/font/google";
+import { OfflinePage } from "@/components/sw";
 import "./globals.css";
 
 // downloaded at build time and served from the laptop, so it still
@@ -25,7 +26,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="my" className={`${my.variable} h-full`}>
-      <body className="h-full font-sans text-[15px] antialiased">{children}</body>
+      <body className="h-full font-sans text-[15px] antialiased">
+        <OfflinePage />
+        {children}
+      </body>
     </html>
   );
 }

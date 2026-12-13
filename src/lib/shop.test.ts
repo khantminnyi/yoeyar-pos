@@ -154,3 +154,79 @@ describe("tables", () => {
     expect(shop.newTakeaway(d, waiter, t0 + 24 * 3600_000).label).toBe("1");
   });
 });
+
+describe("parcel, splits and sold out choices", () => {
+  it("charges the parcel extra only on parcel lines", () => {
+    const tab = shop.openTable(d, 4, waiter);
+    const tea = itemId("လက်ဖက်ရည်");
+    shop.sendRound(d, tab, waiter, [
+      { id: "in", itemId: tea, qty: 1, optionIds: [] },
+      { id: "out", itemId: tea, qty: 1, optionIds: [], parcel: true },
+    ]);
+    const price = (id: string) => (d.prepare("select unit_price p, parcel from lines where id = ?").get(id) as { p: number; parcel: number });
+    expect(price("in")).toEqual({ p: 800, parcel: 0 });
+    expect(price("out")).toEqual({ p: 1000, parcel: 1 });
+  });
+
+  it("refuses a sold out choice but not the rest of the item", () => {
+    const tab = shop.openTable(d, 4, waiter);
+    const noodle = itemId("ရှမ်းခေါက်ဆွဲ");
+    shop.setOptionSoldOut(d, optionId("ရှမ်းခေါက်ဆွဲ", "ဂျုံခေါက်ဆွဲ"), true);
+    expect(() =>
+      shop.sendRound(d, tab, waiter, [{ id: "w", itemId: noodle, qty: 1, optionIds: [optionId("ရှမ်းခေါက်ဆွဲ", "ဂျုံခေါက်ဆွဲ")] }]),
+    ).toThrow("sold out");
+    shop.sendRound(d, tab, waiter, [{ id: "r", itemId: noodle, qty: 1, optionIds: [optionId("ရှမ်းခေါက်ဆွဲ", "ဆန်ခေါက်ဆွဲ")] }]);
+    expect(lineStatus("r")).toBe("queued");
+  });
+
+  it("splits a table into lettered parts that keep their letter", () => {
+    const part = (id: number) => (d.prepare("select part from tabs where id = ?").get(id) as { part: string | null }).part;
+    const t0 = Date.now();
+    const a = shop.openTable(d, 9, waiter);
+    const b = shop.splitTab(d, a, waiter, t0);
+    const c = shop.splitTab(d, b, waiter, t0);
+    expect([part(a), part(b), part(c)]).toEqual(["က", "ခ", "ဂ"]);
+    shop.closeTab(d, b, t0);
+    // ခ just left, its tickets may still be on the counter, so don't hand it out again yet
+    const e = shop.splitTab(d, a, waiter, t0 + 60_000);
+    expect(part(e)).toBe("ဃ");
+    shop.mergeTab(d, c, a);
+    shop.closeTab(d, e);
+    // the last group left at the table keeps its letter
+    expect(part(a)).toBe("က");
+    // much later the letters come back round
+    expect(part(shop.splitTab(d, a, waiter, t0 + 7 * 3600_000))).toBe("ခ");
+  });
+
+  it("a part moved to its own table drops its letter", () => {
+    const a = shop.openTable(d, 9, waiter);
+    const b = shop.splitTab(d, a, waiter);
+    shop.moveTab(d, b, 11);
+    const row = d.prepare("select table_id t, part from tabs where id = ?").get(b) as { t: number; part: string | null };
+    expect(row).toEqual({ t: 11, part: null });
+    expect(() => shop.splitTab(d, a, waiter)).not.toThrow();
+  });
+
+  it("won't split a takeaway or close a table twice", () => {
+    const ta = shop.newTakeaway(d, waiter);
+    expect(() => shop.splitTab(d, ta.tabId, waiter)).toThrow("takeaway");
+    const t = shop.openTable(d, 10, waiter);
+    shop.closeTab(d, t);
+    expect(() => shop.closeTab(d, t)).toThrow("not open");
+  });
+
+  it("adds new columns to an old database", async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const { openDb } = await import("./db");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const file = path.join(os.tmpdir(), `yy-old-${Date.now()}.db`);
+    const old = new DatabaseSync(file);
+    old.exec("create table items (id integer primary key, category_id integer, name text, price integer)");
+    old.close();
+    const fresh = openDb(file);
+    const cols = (fresh.prepare("pragma table_info(items)").all() as { name: string }[]).map((c) => c.name);
+    expect(cols).toContain("parcel_extra");
+    fresh.close();
+  });
+});

@@ -8,16 +8,16 @@ const sweetness = ["ပုံမှန်", "ပေါ့ဆိမ့်", "ခ�
 const menu: {
   cat: string;
   station: "food" | "drink";
-  items: { name: string; price: number; popular?: boolean; tea?: boolean; coldable?: boolean; extras?: [string, number][] }[];
+  items: { name: string; price: number; popular?: boolean; tea?: boolean; coldable?: boolean; parcel?: number; noodle?: string[]; extras?: [string, number][] }[];
 }[] = [
   {
     cat: "လက်ဖက်ရည်",
     station: "drink",
     items: [
-      { name: "လက်ဖက်ရည်", price: 800, popular: true, tea: true, coldable: true },
+      { name: "လက်ဖက်ရည်", price: 800, popular: true, tea: true, coldable: true, parcel: 200 },
       { name: "ရေနွေးကြမ်း", price: 200, popular: true },
       { name: "နွားနို့", price: 1000, coldable: true },
-      { name: "ကော်ဖီ", price: 1000, popular: true, tea: true, coldable: true },
+      { name: "ကော်ဖီ", price: 1000, popular: true, tea: true, coldable: true, parcel: 200 },
       { name: "အိုဗာတင်း", price: 1200, coldable: true },
     ],
   },
@@ -35,7 +35,7 @@ const menu: {
     station: "food",
     items: [
       { name: "မုန့်ဟင်းခါး", price: 1500, popular: true, extras: [["အီကြာကွေးနဲ့", 300], ["ဘဲဥနဲ့", 500]] },
-      { name: "ရှမ်းခေါက်ဆွဲ", price: 1800, popular: true, extras: [["ဘဲဥနဲ့", 500]] },
+      { name: "ရှမ်းခေါက်ဆွဲ", price: 1800, popular: true, noodle: ["ဆန်ခေါက်ဆွဲ", "ဂျုံခေါက်ဆွဲ"], extras: [["ဘဲဥနဲ့", 500]] },
       { name: "အုန်းနို့ခေါက်ဆွဲ", price: 2000, extras: [["ဘဲဥနဲ့", 500]] },
       { name: "ထမင်းကြော်", price: 2000, popular: true, extras: [["ကြက်ဥကြော်နဲ့", 500]] },
       { name: "နန်းကြီးသုပ်", price: 1800 },
@@ -79,23 +79,28 @@ export function seed(d: DB) {
   if (has.c > 0) return false;
 
   tx(d, () => {
-    const addStaff = d.prepare("insert into staff (name, pin, role) values (?, ?, ?)");
-    for (const s of staff) addStaff.run(...s);
+    const addStaff = d.prepare("insert into staff (name, pin, role, can_close) values (?, ?, ?, ?)");
+    // the cashier takes the money so can close tables out of the box, the owner can change that
+    for (const s of staff) addStaff.run(...s, s[2] === "cashier" ? 1 : 0);
     if (!devPins) console.log("first run, staff pins:", staff.map(([n, p]) => `${n} ${p}`).join(", "));
 
     const addTable = d.prepare("insert into tables (label, kind, sort) values (?, 'table', ?)");
     for (let i = 1; i <= 20; i++) addTable.run(String(i), i);
 
     const addCat = d.prepare("insert into categories (name, station, sort) values (?, ?, ?)");
-    const addItem = d.prepare("insert into items (category_id, name, price, popular, sort) values (?, ?, ?, ?, ?)");
+    const addItem = d.prepare("insert into items (category_id, name, price, popular, sort, parcel_extra) values (?, ?, ?, ?, ?, ?)");
     const addGroup = d.prepare("insert into option_groups (item_id, name, multi, sort) values (?, ?, ?, ?)");
     const addOpt = d.prepare("insert into options (group_id, name, price, is_default, sort) values (?, ?, ?, ?, ?)");
 
     menu.forEach((c, ci) => {
       const catId = Number(addCat.run(c.cat, c.station, ci).lastInsertRowid);
       c.items.forEach((it, ii) => {
-        const itemId = Number(addItem.run(catId, it.name, it.price, it.popular ? 1 : 0, ii).lastInsertRowid);
+        const itemId = Number(addItem.run(catId, it.name, it.price, it.popular ? 1 : 0, ii, it.parcel ?? 0).lastInsertRowid);
         let gs = 0;
+        if (it.noodle) {
+          const g = Number(addGroup.run(itemId, "ခေါက်ဆွဲ", 0, gs++).lastInsertRowid);
+          it.noodle.forEach((n, ni) => addOpt.run(g, n, 0, ni === 0 ? 1 : 0, ni));
+        }
         if (it.tea) {
           const g = Number(addGroup.run(itemId, "အချိုအဆိမ့်", 0, gs++).lastInsertRowid);
           sweetness.forEach((s, si) => addOpt.run(g, s, 0, si === 0 ? 1 : 0, si));

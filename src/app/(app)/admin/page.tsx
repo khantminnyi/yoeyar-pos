@@ -143,7 +143,7 @@ function MenuTab({ data }: { data: AdminView }) {
         </div>
         {cat && (
           <button
-            onClick={() => setEditing({ categoryId: cat.id, name: "", price: 0, popular: false, active: true, groups: [] })}
+            onClick={() => setEditing({ categoryId: cat.id, name: "", price: 0, parcelExtra: 0, popular: false, active: true, groups: [] })}
             className={`${btn} m-3`}
           >
             <Icon name="plus" size={16} />
@@ -270,6 +270,7 @@ function ItemForm({
 }) {
   const [it, setIt] = useState<EditItem>(start);
   const [price, setPrice] = useState(start.id ? String(start.price) : "");
+  const [parcel, setParcel] = useState(start.parcelExtra ? String(start.parcelExtra) : "");
   const [err, setErr] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -285,7 +286,7 @@ function ItemForm({
     setBusy(true);
     setErr(null);
     try {
-      const r = await send<{ item: EditItem }>({ type: "item", item: { ...it, price: Number(price || 0) } });
+      const r = await send<{ item: EditItem }>({ type: "item", item: { ...it, price: Number(price || 0), parcelExtra: Number(parcel || 0) } });
       setIt(r.item);
       setSaved(true);
       onSaved(r.item);
@@ -298,7 +299,7 @@ function ItemForm({
 
   return (
     <div className="space-y-4 p-5">
-      <div className="grid grid-cols-[1fr_160px] gap-3">
+      <div className="grid grid-cols-[1fr_150px_190px] gap-3">
         <label>
           <span className="mb-1 block text-[14px] text-mut">နာမည်</span>
           <input value={it.name} onChange={(e) => patch({ name: e.target.value })} className={field} />
@@ -311,6 +312,19 @@ function ItemForm({
             onChange={(e) => {
               setSaved(false);
               setPrice(e.target.value.replace(/\D/g, ""));
+            }}
+            className={`${field} num`}
+          />
+        </label>
+        <label>
+          <span className="mb-1 block text-[14px] whitespace-nowrap text-mut">ပါဆယ်ခ (ကျပ်)</span>
+          <input
+            value={parcel}
+            inputMode="numeric"
+            placeholder="0"
+            onChange={(e) => {
+              setSaved(false);
+              setParcel(e.target.value.replace(/\D/g, ""));
             }}
             className={`${field} num`}
           />
@@ -492,18 +506,19 @@ function StaffTab({ data }: { data: AdminView }) {
         {data.staff.map((s) => (
           <button
             key={s.id}
-            onClick={() => setEditing(s)}
+            onClick={() => setEditing({ id: s.id, name: s.name, role: s.role, active: s.active, canClose: s.canClose })}
             className={`flex items-center gap-3 rounded border border-line bg-white px-4 py-2.5 text-left ${s.active ? "" : "opacity-55"}`}
           >
             <Icon name="user" size={20} className="text-mut" />
             <span className="min-w-0 flex-1">
               <span className="block font-semibold">{s.name}</span>
-              <span className="block text-[13px] text-mut">{s.active ? roleName[s.role] : "အလုပ်ထွက်သွားပြီ"}</span>
+              <span className="block text-[15px] text-mut">{s.active ? roleName[s.role] : "အလုပ်ထွက်သွားပြီ"}</span>
             </span>
+            <span className="num rounded bg-canvas px-2 font-bold tracking-widest">{s.pin}</span>
             <Icon name="edit" size={16} className="text-mut" />
           </button>
         ))}
-        <button onClick={() => setEditing({ name: "", role: "waiter", active: true })} className={`${btn} border-dashed py-2.5`}>
+        <button onClick={() => setEditing({ name: "", role: "waiter", active: true, canClose: false })} className={`${btn} border-dashed py-2.5`}>
           <Icon name="plus" size={16} />
           ဝန်ထမ်းအသစ်
         </button>
@@ -559,6 +574,15 @@ function StaffSheet({ start, onClose }: { start: EditStaff; onClose: () => void 
             className={`${field} num w-40 tracking-[0.4em]`}
           />
         </label>
+        {s.role !== "owner" && (
+          <button
+            onClick={() => setS({ ...s, canClose: !s.canClose })}
+            className={`${btn} ${s.canClose ? "border-brand bg-brand-light" : "text-mut"}`}
+          >
+            <Icon name={s.canClose ? "check" : "x"} size={16} />
+            စားပွဲပိတ်ခွင့် {s.canClose ? "ရှိတယ်" : "မရှိဘူး"}
+          </button>
+        )}
         {start.id && (
           <button onClick={() => setS({ ...s, active: !s.active })} className={btn}>
             <Icon name={s.active ? "ban" : "user"} size={16} />
