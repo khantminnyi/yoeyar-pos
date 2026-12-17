@@ -1,3 +1,6 @@
+import { randomInt } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { tx, type DB } from "./db";
 
 // sample data so the screens have something on them. real menu and real
@@ -64,15 +67,24 @@ const notes: Record<"food" | "drink", string[]> = {
 // easy pins while developing. a real install gets random ones, printed once
 // in the server log, and they get changed from the admin screen
 const devPins = process.env.NODE_ENV !== "production";
-const pin = (dev: string) => (devPins ? dev : String(Math.floor(1000 + Math.random() * 9000)));
+const pin = (dev: string) => (devPins ? dev : String(randomInt(1000, 10000)));
 const staff: [string, string, string][] = [
-  ["ခန့်", pin("0000"), "owner"],
+  ["ဆိုင်ရှင်", pin("0000"), "owner"],
   ["ကိုကို", pin("1234"), "cashier"],
   ["မြ", pin("1111"), "waiter"],
   ["သီရိ", pin("2222"), "waiter"],
   ["အောင်", pin("3333"), "food"],
   ["ဇော်", pin("4444"), "drink"],
 ];
+
+// the console line scrolls away, so the pins also go in a file the owner can find
+function writePins() {
+  const file = path.join(process.cwd(), "data", "first-pins.txt");
+  const lines = staff.map(([n, p]) => `${n} ${p}`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, [...lines, "", "change these in the owner screen, then delete this file."].join("\n") + "\n");
+  console.log(`first run, staff pins: ${lines.join(", ")} (also in ${file}, delete it after changing them)`);
+}
 
 export function seed(d: DB) {
   const has = d.prepare("select count(*) c from staff").get() as { c: number };
@@ -82,7 +94,7 @@ export function seed(d: DB) {
     const addStaff = d.prepare("insert into staff (name, pin, role, can_close) values (?, ?, ?, ?)");
     // the cashier takes the money so can close tables out of the box, the owner can change that
     for (const s of staff) addStaff.run(...s, s[2] === "cashier" ? 1 : 0);
-    if (!devPins) console.log("first run, staff pins:", staff.map(([n, p]) => `${n} ${p}`).join(", "));
+    if (!devPins) writePins();
 
     const addTable = d.prepare("insert into tables (label, kind, sort) values (?, 'table', ?)");
     for (let i = 1; i <= 20; i++) addTable.run(String(i), i);

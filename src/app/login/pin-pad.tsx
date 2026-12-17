@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Icon } from "@/components/icons";
 import { roleName } from "@/lib/my";
 
@@ -9,12 +9,34 @@ export function PinPad({ staff }: { staff: { id: number; name: string; role: str
   const router = useRouter();
   const [who, setWho] = useState<{ id: number; name: string; role: string } | null>(null);
   const [pin, setPin] = useState("");
-  const [wrong, setWrong] = useState(false);
+  const [problem, setProblem] = useState<"wrong_pin" | "locked" | "remote" | "offline" | null>(null);
+  const [secs, setSecs] = useState(0);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (problem !== "locked" || secs <= 0) return;
+    const t = setTimeout(() => setSecs(secs - 1), 1000);
+    return () => clearTimeout(t);
+  }, [problem, secs]);
+
+  const message =
+    problem === "wrong_pin"
+      ? "PIN မှားနေတယ်"
+      : problem === "locked"
+        ? secs > 0
+          ? secs > 90
+            ? `နောက် ${Math.ceil(secs / 60)} မိနစ်နေမှ ပြန်နှိပ်ပါ`
+            : `နောက် ${secs} စက္ကန့်နေမှ ပြန်နှိပ်ပါ`
+          : "PIN ပြန်နှိပ်ပါ"
+        : problem === "remote"
+          ? "ဆိုင် WiFi ချိတ်ပြီးမှ ဝင်ပါ"
+          : problem === "offline"
+            ? "လိုင်းပြတ်နေတယ်။ WiFi စစ်ပါ"
+            : "";
 
   async function press(k: string) {
     if (busy || !who) return;
-    setWrong(false);
+    setProblem(null);
     const next = (pin + k).slice(0, 4);
     setPin(next);
     if (next.length < 4) return;
@@ -30,24 +52,30 @@ export function PinPad({ staff }: { staff: { id: number; name: string; role: str
     }
     setBusy(false);
     setPin("");
-    setWrong(true);
+    if (!res) return setProblem("offline");
+    const body = (await res.json().catch(() => null)) as { error?: string; secs?: number } | null;
+    if (body?.error === "locked") {
+      setSecs(body.secs ?? 60);
+      setProblem("locked");
+    } else if (body?.error === "remote") setProblem("remote");
+    else setProblem("wrong_pin");
   }
 
   return (
-    <main className="grid h-full grid-cols-[1fr_440px] bg-white">
-      <section className="overflow-auto border-r border-line bg-canvas p-8">
-        <h1 className="text-3xl leading-[1.7] font-bold text-brand-dark">ရိုးရာ</h1>
-        <p className="mb-5 text-lg text-mut">ကိုယ့်နာမည် နှိပ်ပါ</p>
-        <div className="grid grid-cols-3 gap-3">
+    <main className="flex h-full flex-col bg-white lg:grid lg:grid-cols-[1fr_440px]">
+      <section className="min-h-0 flex-1 overflow-y-auto border-line bg-canvas p-4 lg:border-r lg:p-8">
+        <h1 className="text-3xl leading-[1.8] font-bold text-brand-dark">ရိုးရာ</h1>
+        <p className="mb-3 text-lg text-mut lg:mb-5">ကိုယ့်နာမည် နှိပ်ပါ</p>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {staff.map((s) => (
             <button
               key={s.id}
               onClick={() => {
                 setWho(s);
                 setPin("");
-                setWrong(false);
+                setProblem(null);
               }}
-              className={`flex min-h-20 items-center gap-3 rounded px-4 py-3 text-left ${
+              className={`flex min-h-16 items-center gap-3 rounded px-4 py-2 text-left lg:min-h-20 lg:py-3 ${
                 who?.id === s.id ? "bg-brand-light ring-[3px] ring-brand" : "bg-white shadow-[var(--shadow-card)]"
               }`}
             >
@@ -63,28 +91,27 @@ export function PinPad({ staff }: { staff: { id: number; name: string; role: str
         </div>
       </section>
 
-      <section className="flex flex-col items-center justify-center gap-5 p-8">
-        <p className="text-2xl font-semibold">{who ? who.name : "နာမည် အရင်ရွေးပါ"}</p>
+      {/* on a phone the dead keypad covered half the names, so it waits for one */}
+      <section className={`${who ? "flex" : "hidden sm:flex"} shrink-0 flex-col items-center justify-center gap-3 border-t border-line p-4 lg:gap-5 lg:border-t-0 lg:p-8`}>
+        <p className="text-xl leading-[1.8] font-semibold lg:text-2xl">{who ? who.name : "နာမည် အရင်နှိပ်ပါ"}</p>
         <div className="flex gap-3">
           {[0, 1, 2, 3].map((i) => (
             <span
               key={i}
-              className={`h-5 w-5 rounded-full border-2 ${wrong ? "border-alert bg-alert" : "border-ink"} ${i < pin.length ? "bg-ink" : ""}`}
+              className={`h-5 w-5 rounded-full border-2 ${problem ? "border-alert bg-alert" : "border-ink"} ${i < pin.length ? "bg-ink" : ""}`}
             />
           ))}
         </div>
-        <p className={`min-h-8 font-semibold ${wrong ? "text-alert" : "text-transparent"}`}>
-          နံပါတ် မှားနေတယ်
-        </p>
-        <div className="grid grid-cols-3 gap-2.5">
+        <p className="min-h-[1.8em] max-w-[22rem] lg:min-h-[3.6em] text-center leading-[1.8] font-semibold text-alert">{message}</p>
+        <div className="grid w-full max-w-[19rem] grid-cols-3 gap-2.5 lg:max-w-[18rem]">
           {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((k) => (
             <Key key={k} onClick={() => press(k)} disabled={!who}>
-              {k}
+              <span className="digits">{k}</span>
             </Key>
           ))}
           <span />
           <Key onClick={() => press("0")} disabled={!who}>
-            {0}
+            <span className="digits">0</span>
           </Key>
           <Key onClick={() => setPin(pin.slice(0, -1))} disabled={!who || !pin}>
             <Icon name="back" size={28} />
@@ -99,7 +126,7 @@ function Key({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement
   return (
     <button
       {...rest}
-      className="num flex h-20 w-24 items-center justify-center rounded bg-canvas text-3xl font-semibold disabled:opacity-40 active:bg-brand-light"
+      className="num flex min-h-16 w-full items-center lg:min-h-20 justify-center rounded bg-canvas text-3xl leading-none font-semibold disabled:opacity-40 active:bg-brand-light"
     >
       {children}
     </button>

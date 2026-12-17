@@ -15,9 +15,20 @@ pnpm install
 pnpm dev
 ```
 
-open http://localhost:3000. first run makes `data/shop.db` with a sample menu, 20 tables and some test staff (pins are in `src/lib/seed.ts`, change them before using it for real).
+open http://localhost:3000. first run makes `data/shop.db` with a sample menu, 20 tables and some demo staff. in dev the pins are easy ones from `src/lib/seed.ts`. in production they are random, printed once in the server console and saved in `data/first-pins.txt`. change them in the owner screen, then delete that file.
 
-on the shop laptop use `pnpm build` then `pnpm start`, and point the tablets at the laptop's ip.
+on the shop laptop use `pnpm build` then `pnpm start`, and point the tablets at the laptop's ip address. use the number, not a name, or staff logins get refused.
+
+the demo staff and the demo menu are only there so the screens aren't empty. replace them before opening. the owner screen has a button to clear the menu while there are no orders yet, or load a whole menu from a text file (format at the top of the script):
+
+```
+node scripts/menu.mjs menu.txt --check   # see what it understood
+node scripts/menu.mjs menu.txt           # put it in data/shop.db
+```
+
+backups go to `data/backups` every few hours and on demand from the owner screen. set `SHOP_BACKUP_DIR` in `.env.local` for a second copy on a usb stick. to go back to one, stop the app and run `node scripts/restore.mjs data/backups/<file>`.
+
+keep the customer wifi apart from the staff wifi. staff guide for each job is at `/guide` once logged in.
 
 ```
 pnpm test        # order rules
@@ -29,6 +40,8 @@ pnpm lint
 - `src/lib/shop.ts` all the rules: sending rounds, ready, served, cancel requests, move/merge, takeaway numbers
 - `src/lib/views.ts` what each screen reads
 - `src/app/api/act` every write goes through here, `api/live` is the SSE stream
-- `src/app/(app)/tables` table board, `tab/[id]` taking an order, `kitchen` the counters
+- `src/app/(app)/tables` table board, `tab/[id]` taking an order and paying, `kitchen` the counters
+- `src/app/(app)/days` cash drawer and closing the day, `paid` today's bills, `admin` owner settings
+- `src/lib/days.ts` money for a day or range, `backup.ts` backups
 
 plan and decisions are in `docs/plan.md`.

@@ -1,6 +1,7 @@
-import { logOut } from "@/lib/auth";
+import { logOut, sameOrigin } from "@/lib/auth";
 
-export async function POST() {
+export async function POST(req: Request) {
+  if (!sameOrigin(req)) return Response.json({ error: "bad_origin" }, { status: 403 });
   await logOut();
   return Response.json({ ok: true });
 }

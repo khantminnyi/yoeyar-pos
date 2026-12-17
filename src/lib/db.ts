@@ -105,10 +105,70 @@ create table if not exists cancels (
   decided_at integer
 );
 
+-- how a bill got paid. cash is the one that needs change worked out
+create table if not exists pay_methods (
+  id integer primary key,
+  name text not null,
+  cash integer not null default 0,
+  active integer not null default 1,
+  sort integer not null default 0
+);
+
+-- shop name, phone and so on, for the receipt
+create table if not exists settings (
+  key text primary key,
+  value text not null
+);
+
+-- one row per shop day, keyed by the 5am it started at. the float goes in when the
+-- first person opens the drawer, the count when they close up
+create table if not exists days (
+  start integer primary key,
+  opening_cash integer,
+  counted_cash integer,
+  expected_cash integer,
+  note text,
+  closed_by integer references staff(id),
+  closed_at integer
+);
+
+-- cash in or out of the drawer that isn't a bill: market money, ice, change from the bank
+create table if not exists cash_moves (
+  id integer primary key,
+  amount integer not null,
+  out integer not null default 1,
+  note text not null,
+  by integer references staff(id),
+  at integer not null,
+  removed_at integer
+);
+
+-- things done to a bill after the fact, so the owner can see who and when
+create table if not exists bill_log (
+  id integer primary key,
+  at integer not null,
+  by integer references staff(id),
+  -- off, off_undone, reopen, method, cancelled, empty, float. see BillEvent in shop.ts
+  what text not null,
+  tab_id integer references tabs(id),
+  amount integer not null default 0,
+  detail text
+);
+
+create index if not exists bill_log_at on bill_log(at);
+create index if not exists tabs_closed on tabs(closed_at);
+create index if not exists cash_moves_at on cash_moves(at);
 create index if not exists lines_tab on lines(tab_id);
 create index if not exists lines_status on lines(status);
 create index if not exists tabs_status on tabs(status);
 create index if not exists cancels_status on cancels(status);
+
+-- without these every screen refresh walks a whole year of orders
+create index if not exists cancels_line on cancels(line_id, status);
+create index if not exists cancels_decided on cancels(asked_by, decided_at);
+create index if not exists lines_tab_status on lines(tab_id, status);
+create index if not exists lines_ready_at on lines(ready_at);
+create index if not exists tabs_status_closed on tabs(status, closed_at);
 `;
 
 export type DB = DatabaseSync;
@@ -130,6 +190,19 @@ const added: [table: string, column: string, type: string][] = [
   ["staff", "can_close", "integer not null default 0"],
   ["tabs", "part", "text"],
   ["lines", "parcel", "integer not null default 0"],
+  // filled in when the bill is paid. pay_method is the name as it was then, so renaming
+  // a method later doesn't rewrite old bills
+  ["tabs", "total", "integer"],
+  ["tabs", "pay_method", "text"],
+  ["tabs", "pay_method_id", "integer"],
+  ["tabs", "closed_by", "integer"],
+  // the customer wants to pay and the waiter has told the cashier
+  ["tabs", "bill_asked_at", "integer"],
+  // why something already served came off the bill
+  ["cancels", "why", "text"],
+  ["tables", "created_at", "integer"],
+  ["cash_moves", "removed_by", "integer"],
+  ["days", "opening_by", "integer"],
 ];
 
 function migrate(db: DB) {
@@ -139,6 +212,10 @@ function migrate(db: DB) {
     db.exec(`alter table ${table} add column ${column} ${type}`);
     // cashiers could always close tables before this was a setting, don't take it away on upgrade
     if (column === "can_close") db.exec("update staff set can_close = 1 where role = 'cashier'");
+  }
+  if (!db.prepare("select 1 from pay_methods").get()) {
+    const add = db.prepare("insert into pay_methods (name, cash, sort) values (?, ?, ?)");
+    [["ငွေသား", 1], ["KBZPay", 0], ["AYA Pay", 0], ["Wave Pay", 0]].forEach(([n, c], i) => add.run(n, c, i));
   }
 }
 

@@ -1,6 +1,6 @@
 import { me, shopDb } from "@/lib/auth";
 import * as views from "@/lib/views";
-import type { Station } from "@/lib/shop";
+import { dayStart, type Station } from "@/lib/shop";
 
 export async function GET(req: Request) {
   const who = await me();
@@ -13,13 +13,19 @@ export async function GET(req: Request) {
       return Response.json({ tables: views.board(d), ready: views.ready(d), decided: views.decisions(d, who.id) });
     case "tab": {
       const t = views.tab(d, Number(q.get("id")));
-      return t ? Response.json({ tab: t, ready: views.ready(d), decided: views.decisions(d, who.id) }) : Response.json({ error: "closed" }, { status: 404 });
+      // only people who take money get the ways to pay
+      return t
+        ? Response.json({ tab: t, ready: views.ready(d), decided: views.decisions(d, who.id), methods: who.canClose ? views.payMethods(d) : [] }) : Response.json({ error: "closed" }, { status: 404 });
     }
     case "kitchen": {
       const asked = q.get("station") === "drink" ? "drink" : "food";
       const st: Station = who.role === "food" || who.role === "drink" ? who.role : asked;
       return Response.json(views.kitchen(d, st));
     }
+    case "paid":
+      if (!who.canClose) return Response.json({ error: "not_allowed" }, { status: 403 });
+      return Response.json({ paid: views.paidSince(d, dayStart()), methods: views.payMethods(d), showTotals: who.role !== "waiter" });
+      // a waiter allowed to close sees each bill to fix a mistake, just not the day's totals laid out
     case "menu":
       return Response.json(views.menu(d));
     default:

@@ -5,7 +5,7 @@ export function Offline({ online }: { online: boolean }) {
   return (
     <div className="fixed inset-x-0 top-0 z-50 flex items-center justify-center gap-2 bg-alert py-1.5 font-semibold text-white">
       <Icon name="wifiOff" size={18} />
-      လိုင်းပြတ်နေတယ်။ ဝိုင်ဖိုင် စစ်ပါ
+      လိုင်းပြတ်နေတယ်။ WiFi စစ်ပါ
     </div>
   );
 }

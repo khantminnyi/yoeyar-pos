@@ -15,9 +15,9 @@
   --color-brand-light: #eef5e6;
   --color-table: #ffd84d;
 
-  /* status colours, one meaning each. ready is a bluer green than the brand so they never mix up */
-  --color-ready: #0b8a5c;
-  --color-ready-light: #e2f3eb;
+  /* status colours, one meaning each. ready is teal, next to the brand green on the order screen a green ready looked like the same button */
+  --color-ready: #0a7c86;
+  --color-ready-light: #def1f3;
   --color-wait-light: #e8eefc;
   --color-wait: #2f63d6;
   --color-late: #c55a11;
@@ -29,6 +29,14 @@
   --color-note-light: #f4ecfb;
   /* something went wrong and needs a person: offline, not sent, wrong pin */
   --color-alert: #1d2733;
+
+  /* tailwind's own line heights are for latin and cut the marks under burmese letters */
+  --text-sm--line-height: 1.8;
+  --text-base--line-height: 1.8;
+  --text-lg--line-height: 1.8;
+  --text-xl--line-height: 1.8;
+  --text-2xl--line-height: 1.8;
+  --text-3xl--line-height: 1.8;
 
   --radius-sm: 3px;
   --radius: 4px;
@@ -71,12 +79,27 @@ a:active {
   transform: scale(0.985);
 }
 
-input {
-  font-size: 1rem;
+/* in the base layer so a text-4xl on an input still wins */
+@layer base {
+  input {
+    font-size: 1rem;
+  }
 }
 
 .num {
   font-variant-numeric: tabular-nums;
+}
+
+/* the font leaves room under the line for stacked letters, so bare digits sit too high in a badge */
+@utility digits {
+  padding-top: 0.3em;
+}
+
+/* a dot under the last letter of a name hangs outside its box and plain truncate cuts it off */
+.truncate {
+  min-width: 0;
+  overflow: clip;
+  overflow-clip-margin: 0.25em;
 }
 
 /* short and quick, nothing that makes a busy waiter wait */

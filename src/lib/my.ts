@@ -10,8 +10,24 @@ export function clock(since: number, now: number) {
   return `${Math.floor(m / 60)} နာရီ ${m % 60} မိနစ်`;
 }
 
+const YANGON = 6.5 * 3600_000;
+
+// the shop day starts at 5am Yangon time
+export function dayStart(now = Date.now()) {
+  const local = now + YANGON - 5 * 3600_000;
+  return local - (local % 86400_000) - YANGON + 5 * 3600_000;
+}
+
 export function minutes(since: number, now: number) {
   return Math.max(0, Math.floor((now - since) / 60000));
+}
+
+// how long something has waited, for pills and cards. food left over from yesterday shouldn't read 1400 minutes
+export function waited(since: number, now: number) {
+  const m = minutes(since, now);
+  if (m < 60) return `${m} မိနစ်`;
+  if (m < 24 * 60) return `${Math.floor(m / 60)} နာရီ`;
+  return `${Math.floor(m / 1440)} ရက်`;
 }
 
 export function tableName(label: string, kind: "table" | "takeaway") {
@@ -26,7 +42,7 @@ export const roleName: Record<string, string> = {
   food: "မီးဖိုချောင်",
   drink: "လက်ဖက်ရည် ကောင်တာ",
   cashier: "ငွေကိုင်",
-  owner: "ပိုင်ရှင်",
+  owner: "ဆိုင်ရှင်",
 };
 
 export const stationName = { food: "မီးဖိုချောင်", drink: "လက်ဖက်ရည် ကောင်တာ" };

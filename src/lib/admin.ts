@@ -10,6 +10,20 @@ const run = (d: DB, sql: string, ...args: Arg[]) => d.prepare(sql).run(...args);
 const nextSort = (d: DB, table: string, where = "1", ...args: Arg[]) =>
   ((one(d, `select max(sort) s from ${table} where ${where}`, ...args)!.s as number | null) ?? 0) + 1;
 
+// sqlite hands a deleted top id out again. a tablet can still hold an unsent order with the old id,
+// and that order would turn into a different dish, so the highest one ever used is kept
+type MenuTable = "items" | "option_groups" | "options";
+const menuTables: MenuTable[] = ["items", "option_groups", "options"];
+const topId = (d: DB, table: MenuTable) =>
+  Math.max(
+    Number(one(d, "select value from settings where key = ?", `last_id:${table}`)?.value ?? 0),
+    (one(d, `select max(id) m from ${table}`)!.m as number | null) ?? 0,
+  );
+const keepTopIds = (d: DB) => {
+  for (const t of menuTables)
+    run(d, "insert into settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value", `last_id:${t}`, String(topId(d, t)));
+};
+
 export type EditOption = { id?: number; name: string; price: number; isDefault: boolean };
 export type EditGroup = { id?: number; name: string; multi: boolean; options: EditOption[] };
 export type EditItem = {
@@ -26,15 +40,20 @@ export type EditStaff = { id?: number; name: string; role: Role; active: boolean
 
 export type AdminView = {
   categories: { id: number; name: string; station: Station }[];
-  items: (EditItem & { id: number })[];
+  // ordered = it is on a bill somewhere, so it can be hidden but not deleted
+  items: (EditItem & { id: number; ordered: boolean })[];
   notes: { id: number; station: Station; text: string }[];
   staff: { id: number; name: string; role: Role; active: boolean; canClose: boolean; pin: string }[];
   tables: { id: number; label: string; busy: boolean }[];
+  methods: { id: number; name: string; cash: boolean; active: boolean }[];
+  anyOrders: boolean;
+  meId: number;
 };
 
-export function view(d: DB): AdminView {
+export function view(d: DB, meId = 0): AdminView {
   const groups = all(d, "select id, item_id, name, multi from option_groups order by sort, id");
   const options = all(d, "select id, group_id, name, price, is_default from options order by sort, id");
+  const ordered = new Set(all(d, "select distinct item_id from lines").map((r) => r.item_id));
   return {
     categories: all(d, "select id, name, station from categories order by sort, id").map((r) => ({
       id: r.id as number,
@@ -50,6 +69,7 @@ export function view(d: DB): AdminView {
       parcelExtra: r.parcel_extra as number,
       popular: !!r.popular,
       active: !!r.active,
+      ordered: ordered.has(r.id as number),
       groups: groups
         .filter((g) => g.item_id === r.id)
         .map((g) => ({
@@ -79,81 +99,216 @@ export function view(d: DB): AdminView {
       `select t.id, t.label, exists(select 1 from tabs b where b.table_id = t.id and b.status = 'open') busy
        from tables t where t.kind = 'table' and t.active = 1 order by t.sort, t.id`,
     ).map((r) => ({ id: r.id as number, label: r.label as string, busy: !!r.busy })),
+    methods: all(d, "select id, name, cash, active from pay_methods order by sort, id").map((r) => ({
+      id: r.id as number,
+      name: r.name as string,
+      cash: !!r.cash,
+      active: !!r.active,
+    })),
+    anyOrders: !!one(d, "select 1 from lines limit 1"),
+    meId,
   };
 }
 
+
+const LIMIT = { item: 80, name: 60, staff: 40, note: 40, pay: 30, groups: 12, options: 40, tables: 60, copyTo: 300 };
+
 const clean = (s: string) => s.trim().replace(/\s+/g, " ");
 
-function needName(s: string) {
-  const n = clean(s);
-  if (!n) throw new ShopError("no_name", "name is empty");
+// field tells the form which input to point at
+function needName(s: unknown, max = LIMIT.name, field = "name") {
+  const n = typeof s === "string" ? clean(s) : "";
+  if (!n) throw new ShopError("no_name", "name is empty", { field });
+  if ([...n].length > max) throw new ShopError("too_long", "name too long", { field, max });
   return n;
 }
 
-function needPrice(n: number) {
-  if (!Number.isInteger(n) || n < 0 || n > 10_000_000) throw new ShopError("bad_price", "bad price");
+function needPrice(n: unknown, field = "price") {
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 10_000_000) throw new ShopError("bad_price", "bad price", { field });
   return n;
+}
+
+function needId(n: unknown) {
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 1) throw new ShopError("bad_id", "bad id");
+  return n;
+}
+
+function needDir(n: unknown) {
+  if (n !== 1 && n !== -1) throw new ShopError("bad_input", "bad direction");
+  return n;
+}
+
+function needStation(s: unknown): Station {
+  if (s !== "food" && s !== "drink") throw new ShopError("bad_station", "bad station");
+  return s;
+}
+
+// within is the part of ids that should look like one list (eg only the visible items), the rest keep their places
+function reorder(d: DB, table: string, ids: number[], id: number, dir: -1 | 1, within = ids) {
+  const i = within.indexOf(id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= within.length) return;
+  const a = ids.indexOf(within[i]);
+  const b = ids.indexOf(within[j]);
+  [ids[a], ids[b]] = [ids[b], ids[a]];
+  ids.forEach((x, k) => run(d, `update ${table} set sort = ? where id = ?`, k, x));
 }
 
 export function saveCategory(d: DB, c: { id?: number; name: string; station: Station }) {
-  const name = needName(c.name);
-  const station = c.station === "drink" ? "drink" : "food";
-  if (c.id) {
-    run(d, "update categories set name = ?, station = ? where id = ?", name, station, c.id);
-    return c.id;
-  }
-  return Number(run(d, "insert into categories (name, station, sort) values (?, ?, ?)", name, station, nextSort(d, "categories")).lastInsertRowid);
+  return tx(d, () => {
+    const name = needName(c.name, LIMIT.name);
+    const station = needStation(c.station);
+    if (c.id !== undefined) {
+      needId(c.id);
+      if (!one(d, "select 1 from categories where id = ?", c.id)) throw new ShopError("no_category", "category not found");
+      run(d, "update categories set name = ?, station = ? where id = ?", name, station, c.id);
+      return c.id;
+    }
+    return Number(run(d, "insert into categories (name, station, sort) values (?, ?, ?)", name, station, nextSort(d, "categories")).lastInsertRowid);
+  });
 }
 
+// lines keep the choices as names and prices, not option ids, so item_id is the only thing a bill needs
+function dropItem(d: DB, id: number) {
+  run(d, "delete from options where group_id in (select id from option_groups where item_id = ?)", id);
+  run(d, "delete from option_groups where item_id = ?", id);
+  run(d, "delete from quick_notes where item_id = ?", id);
+  run(d, "delete from items where id = ?", id);
+}
+
+export function deleteItem(d: DB, id: number) {
+  needId(id);
+  return tx(d, () => {
+    if (!one(d, "select 1 from items where id = ?", id)) throw new ShopError("no_item", "item not found");
+    if (one(d, "select 1 from lines where item_id = ? limit 1", id)) throw new ShopError("item_ordered", "item was ordered before");
+    keepTopIds(d);
+    dropItem(d, id);
+  });
+}
+
+// takes its items along, hidden ones too, as long as none of them was ever ordered
 export function deleteCategory(d: DB, id: number) {
-  if (one(d, "select 1 from items where category_id = ? limit 1", id)) throw new ShopError("not_empty", "category still has items");
-  run(d, "delete from categories where id = ?", id);
+  needId(id);
+  return tx(d, () => {
+    if (!one(d, "select 1 from categories where id = ?", id)) throw new ShopError("no_category", "category not found");
+    const count = one(d, "select count(*) n from items where category_id = ? and id in (select item_id from lines)", id)!.n as number;
+    if (count) throw new ShopError("category_ordered", "items in it were ordered before", { count });
+    const ids = all(d, "select id from items where category_id = ?", id).map((r) => r.id as number);
+    keepTopIds(d);
+    for (const x of ids) dropItem(d, x);
+    run(d, "delete from categories where id = ?", id);
+    return ids.length;
+  });
+}
+
+// for putting the real menu in on day one. staff, tables, remark buttons and pay methods stay
+export function clearMenu(d: DB, backup: () => unknown) {
+  const check = () => {
+    if (one(d, "select 1 from lines limit 1")) throw new ShopError("has_orders", "there are orders already");
+  };
+  check();
+  // can't go inside the transaction, sqlite won't copy a db that is in the middle of one
+  try {
+    backup();
+  } catch (e) {
+    console.error("backup before clearing the menu failed:", e);
+    throw new ShopError("backup_failed", "backup failed, nothing cleared");
+  }
+  tx(d, () => {
+    check();
+    keepTopIds(d);
+    for (const r of all(d, "select id from items")) dropItem(d, r.id as number);
+    run(d, "delete from categories");
+  });
+}
+
+export function moveCategory(d: DB, id: number, dir: -1 | 1) {
+  needId(id);
+  needDir(dir);
+  return tx(d, () => {
+    if (!one(d, "select 1 from categories where id = ?", id)) throw new ShopError("no_category", "category not found");
+    reorder(d, "categories", all(d, "select id from categories order by sort, id").map((r) => r.id as number), id, dir);
+  });
+}
+
+function checkGroup(g: EditGroup, gi: number) {
+  if (!g || typeof g !== "object" || !Array.isArray(g.options)) throw new ShopError("bad_input", "bad group");
+  needName(g.name, LIMIT.name, `group:${gi}`);
+  if (!g.options.length) throw new ShopError("empty_group", "group has no options", { field: `group:${gi}` });
+  if (g.options.length > LIMIT.options) throw new ShopError("too_many", "too many options", { field: `group:${gi}`, max: LIMIT.options });
+  g.options.forEach((o, oi) => {
+    if (!o || typeof o !== "object") throw new ShopError("bad_input", "bad option");
+    needName(o.name, LIMIT.name, `option:${gi}:${oi}`);
+    needPrice(o.price, `option:${gi}:${oi}`);
+  });
+  if (!g.multi && g.options.filter((o) => o.isDefault).length > 1) throw new ShopError("two_defaults", "only one default", { field: `group:${gi}` });
+}
+
+function insertGroup(d: DB, itemId: number, g: EditGroup, sort: number) {
+  const gid = topId(d, "option_groups") + 1;
+  run(d, "insert into option_groups (id, item_id, name, multi, sort) values (?, ?, ?, ?, ?)", gid, itemId, clean(g.name), g.multi ? 1 : 0, sort);
+  g.options.forEach((o, oi) => insertOption(d, gid, o, oi));
+  return gid;
+}
+
+function insertOption(d: DB, gid: number, o: EditOption, sort: number) {
+  const id = topId(d, "options") + 1;
+  run(d, "insert into options (id, group_id, name, price, is_default, sort) values (?, ?, ?, ?, ?, ?)", id, gid, clean(o.name), o.price, o.isDefault ? 1 : 0, sort);
+  return id;
 }
 
 // options are updated in place, not wiped and re-added, because a waiter's
 // unsent draft points at option ids and would stop matching
 export function saveItem(d: DB, it: EditItem) {
   return tx(d, () => {
-    const name = needName(it.name);
-    const price = needPrice(it.price);
-    const parcel = needPrice(it.parcelExtra ?? 0);
+    if (!it || typeof it !== "object" || !Array.isArray(it.groups)) throw new ShopError("bad_input", "bad item");
+    const name = needName(it.name, LIMIT.item, "name");
+    const price = needPrice(it.price, "price");
+    const parcel = needPrice(it.parcelExtra ?? 0, "parcel");
+    needId(it.categoryId);
     if (!one(d, "select 1 from categories where id = ?", it.categoryId)) throw new ShopError("no_category", "category not found");
-    for (const g of it.groups) {
-      needName(g.name);
-      if (!g.options.length) throw new ShopError("empty_group", "group has no options");
-      for (const o of g.options) {
-        needName(o.name);
-        needPrice(o.price);
-      }
-      if (!g.multi && g.options.filter((o) => o.isDefault).length > 1) throw new ShopError("two_defaults", "only one default");
-    }
+    if (it.id !== undefined && !one(d, "select 1 from items where id = ?", needId(it.id))) throw new ShopError("no_item", "item not found");
+    if (it.groups.length > LIMIT.groups) throw new ShopError("too_many", "too many groups", { max: LIMIT.groups });
+    it.groups.forEach((g, gi) => {
+      checkGroup(g, gi);
+      if (g.id !== undefined && !(it.id && one(d, "select 1 from option_groups where id = ? and item_id = ?", needId(g.id), it.id)))
+        throw new ShopError("bad_id", "group does not belong to this item");
+      for (const o of g.options)
+        if (o.id !== undefined && !(g.id && one(d, "select 1 from options where id = ? and group_id = ?", needId(o.id), g.id)))
+          throw new ShopError("bad_id", "option does not belong to this group");
+    });
 
+    const popular = it.popular === true ? 1 : 0;
+    const active = it.active === false ? 0 : 1;
     let id = it.id;
     if (id) {
-      run(d, "update items set category_id = ?, name = ?, price = ?, parcel_extra = ?, popular = ?, active = ? where id = ?",
-        it.categoryId, name, price, parcel, it.popular ? 1 : 0, it.active ? 1 : 0, id);
+      // moved to another category, so it joins the end there. its old place means nothing in the new list
+      const from = one(d, "select category_id c from items where id = ?", id)!.c;
+      if (from !== it.categoryId) run(d, "update items set sort = ? where id = ?", nextSort(d, "items", "category_id = ?", it.categoryId), id);
+      run(d, "update items set category_id = ?, name = ?, price = ?, parcel_extra = ?, popular = ?, active = ? where id = ?", it.categoryId, name, price, parcel, popular, active, id);
     } else {
-      id = Number(
-        run(d, "insert into items (category_id, name, price, parcel_extra, popular, active, sort) values (?, ?, ?, ?, ?, ?, ?)",
-          it.categoryId, name, price, parcel, it.popular ? 1 : 0, it.active ? 1 : 0, nextSort(d, "items", "category_id = ?", it.categoryId)).lastInsertRowid,
-      );
+      id = topId(d, "items") + 1;
+      run(d, "insert into items (id, category_id, name, price, parcel_extra, popular, active, sort) values (?, ?, ?, ?, ?, ?, ?, ?)",
+        id, it.categoryId, name, price, parcel, popular, active, nextSort(d, "items", "category_id = ?", it.categoryId));
     }
+    // choices dropped below free up their ids
+    keepTopIds(d);
 
     const keepGroups: number[] = [];
     it.groups.forEach((g, gi) => {
-      let gid = g.id && one(d, "select 1 from option_groups where id = ? and item_id = ?", g.id, id!) ? g.id : undefined;
-      if (gid) run(d, "update option_groups set name = ?, multi = ?, sort = ? where id = ?", clean(g.name), g.multi ? 1 : 0, gi, gid);
-      else gid = Number(run(d, "insert into option_groups (item_id, name, multi, sort) values (?, ?, ?, ?)", id!, clean(g.name), g.multi ? 1 : 0, gi).lastInsertRowid);
+      let gid = g.id;
+      if (gid) {
+        run(d, "update option_groups set name = ?, multi = ?, sort = ? where id = ?", clean(g.name), g.multi ? 1 : 0, gi, gid);
+        const keepOpts: number[] = [];
+        g.options.forEach((o, oi) => {
+          let oid = o.id;
+          if (oid) run(d, "update options set name = ?, price = ?, is_default = ?, sort = ? where id = ?", clean(o.name), o.price, o.isDefault ? 1 : 0, oi, oid);
+          else oid = insertOption(d, gid!, o, oi);
+          keepOpts.push(oid);
+        });
+        run(d, `delete from options where group_id = ? and id not in (${keepOpts.join(",")})`, gid);
+      } else gid = insertGroup(d, id!, g, gi);
       keepGroups.push(gid);
-
-      const keepOpts: number[] = [];
-      g.options.forEach((o, oi) => {
-        let oid = o.id && one(d, "select 1 from options where id = ? and group_id = ?", o.id, gid!) ? o.id : undefined;
-        if (oid) run(d, "update options set name = ?, price = ?, is_default = ?, sort = ? where id = ?", clean(o.name), o.price, o.isDefault ? 1 : 0, oi, oid);
-        else oid = Number(run(d, "insert into options (group_id, name, price, is_default, sort) values (?, ?, ?, ?, ?)", gid!, clean(o.name), o.price, o.isDefault ? 1 : 0, oi).lastInsertRowid);
-        keepOpts.push(oid);
-      });
-      run(d, `delete from options where group_id = ? and id not in (${keepOpts.join(",")})`, gid);
     });
     const gone = all(d, `select id from option_groups where item_id = ? and id not in (${keepGroups.join(",") || "0"})`, id);
     for (const g of gone) run(d, "delete from options where group_id = ?", g.id as number);
@@ -162,42 +317,81 @@ export function saveItem(d: DB, it: EditItem) {
   });
 }
 
+// the two things you fix most, without opening the whole item
+export function patchItem(d: DB, id: number, p: { price?: number; active?: boolean }) {
+  needId(id);
+  return tx(d, () => {
+    if (!one(d, "select 1 from items where id = ?", id)) throw new ShopError("no_item", "item not found");
+    if (p.price !== undefined) run(d, "update items set price = ? where id = ?", needPrice(p.price), id);
+    if (p.active !== undefined) run(d, "update items set active = ? where id = ?", p.active ? 1 : 0, id);
+  });
+}
+
+// puts one group (new ids) on every listed item. an item that already has a group
+// with that name is left alone, so running it twice doesn't pile up copies
+export function addGroupTo(d: DB, group: EditGroup, itemIds: number[]) {
+  return tx(d, () => {
+    checkGroup(group, 0);
+    if (!Array.isArray(itemIds) || !itemIds.length || itemIds.length > LIMIT.copyTo) throw new ShopError("bad_input", "bad item list");
+    let added = 0;
+    let skipped = 0;
+    for (const id of new Set(itemIds.map(needId))) {
+      if (!one(d, "select 1 from items where id = ?", id)) throw new ShopError("no_item", "item not found");
+      const same = one(d, "select 1 from option_groups where item_id = ? and name = ?", id, clean(group.name));
+      const count = all(d, "select id from option_groups where item_id = ?", id).length;
+      if (same || count >= LIMIT.groups) skipped++;
+      else {
+        insertGroup(d, id, group, nextSort(d, "option_groups", "item_id = ?", id));
+        added++;
+      }
+    }
+    return { added, skipped };
+  });
+}
+
 // items that were ever ordered are kept (old orders point at them), so "removing" means hiding
 export function moveItem(d: DB, id: number, dir: -1 | 1) {
+  needId(id);
+  needDir(dir);
   return tx(d, () => {
-    const it = one(d, "select category_id from items where id = ?", id);
+    const it = one(d, "select category_id, active from items where id = ?", id);
     if (!it) throw new ShopError("no_item", "item not found");
-    const ids = all(d, "select id from items where category_id = ? order by sort, id", it.category_id as number).map((r) => r.id as number);
-    const i = ids.indexOf(id);
-    const j = i + dir;
-    if (j < 0 || j >= ids.length) return;
-    [ids[i], ids[j]] = [ids[j], ids[i]];
-    ids.forEach((x, k) => run(d, "update items set sort = ? where id = ?", k, x));
+    const rows = all(d, "select id, active from items where category_id = ? order by sort, id", it.category_id as number);
+    // hidden items sit in their own list on screen, so up and down only mean something among the same kind
+    const same = rows.filter((r) => r.active === it.active).map((r) => r.id as number);
+    reorder(d, "items", rows.map((r) => r.id as number), id, dir, same);
   });
 }
 
 export function addNote(d: DB, station: Station, text: string) {
-  const t = needName(text);
-  run(d, "insert into quick_notes (station, text, sort) values (?, ?, ?)", station, t, nextSort(d, "quick_notes", "station = ?", station));
+  const t = needName(text, LIMIT.note);
+  run(d, "insert into quick_notes (station, text, sort) values (?, ?, ?)", needStation(station), t, nextSort(d, "quick_notes", "station = ?", station));
 }
 
 export function deleteNote(d: DB, id: number) {
-  run(d, "delete from quick_notes where id = ? and item_id is null", id);
+  run(d, "delete from quick_notes where id = ? and item_id is null", needId(id));
 }
 
 const roles: Role[] = ["waiter", "food", "drink", "cashier", "owner"];
 
-export function saveStaff(d: DB, s: EditStaff) {
+// actor is who is pressing save, so nobody can sack themselves from this screen
+export function saveStaff(d: DB, s: EditStaff, actor?: number) {
   return tx(d, () => {
-    const name = needName(s.name);
+    if (!s || typeof s !== "object") throw new ShopError("bad_input", "bad staff");
+    const name = needName(s.name, LIMIT.staff);
     if (!roles.includes(s.role)) throw new ShopError("bad_role", "bad role");
-    if (s.pin !== undefined && !/^\d{4}$/.test(s.pin)) throw new ShopError("bad_pin", "pin must be 4 digits");
-    if (s.id) {
-      run(d, "update staff set name = ?, role = ?, active = ?, can_close = ? where id = ?", name, s.role, s.active ? 1 : 0, s.canClose ? 1 : 0, s.id);
+    if (s.pin !== undefined && !(typeof s.pin === "string" && /^\d{4}$/.test(s.pin))) throw new ShopError("bad_pin", "pin must be 4 digits");
+    const active = s.active === false ? 0 : 1;
+    const canClose = s.canClose === true ? 1 : 0;
+    if (s.id !== undefined) {
+      needId(s.id);
+      if (!one(d, "select 1 from staff where id = ?", s.id)) throw new ShopError("no_staff", "no such staff");
+      if (!active && s.id === actor) throw new ShopError("self", "can't deactivate yourself");
+      run(d, "update staff set name = ?, role = ?, active = ?, can_close = ? where id = ?", name, s.role, active, canClose, s.id);
       if (s.pin) run(d, "update staff set pin = ? where id = ?", s.pin, s.id);
     } else {
       if (!s.pin) throw new ShopError("bad_pin", "new staff needs a pin");
-      s.id = Number(run(d, "insert into staff (name, pin, role, active, can_close) values (?, ?, ?, ?, ?)", name, s.pin, s.role, s.active ? 1 : 0, s.canClose ? 1 : 0).lastInsertRowid);
+      s.id = Number(run(d, "insert into staff (name, pin, role, active, can_close) values (?, ?, ?, ?, ?)", name, s.pin, s.role, active, canClose).lastInsertRowid);
     }
     // never lock everyone out of this screen
     if (!one(d, "select 1 from staff where role = 'owner' and active = 1")) throw new ShopError("last_owner", "need one owner");
@@ -205,7 +399,7 @@ export function saveStaff(d: DB, s: EditStaff) {
   });
 }
 
-export function addTable(d: DB) {
+function addOneTable(d: DB) {
   const n = (one(d, "select count(*) n from tables where kind = 'table' and active = 1")!.n as number) + 1;
   // reuse a hidden table with the same number so its old orders still line up
   const old = one(d, "select id from tables where kind = 'table' and label = ? and active = 0", String(n));
@@ -213,12 +407,56 @@ export function addTable(d: DB) {
   else run(d, "insert into tables (label, kind, sort) values (?, 'table', ?)", String(n), n);
 }
 
+const lastTables = (d: DB, n: number) =>
+  all(d, "select id, label from tables where kind = 'table' and active = 1 order by cast(label as integer) desc limit ?", n);
+
+function dropTables(d: DB, n: number) {
+  const going = lastTables(d, n);
+  const busy = going.filter((t) => one(d, "select 1 from tabs where table_id = ? and status = 'open'", t.id as number));
+  if (busy.length) throw new ShopError("table_busy", "table in use", { labels: busy.map((t) => t.label as string).reverse() });
+  for (const t of going) run(d, "update tables set active = 0 where id = ?", t.id as number);
+}
+
+export function addTable(d: DB) {
+  return tx(d, () => addOneTable(d));
+}
+
 // only the last table can go, so numbers stay 1..n with no gaps
 export function removeTable(d: DB) {
+  return tx(d, () => dropTables(d, 1));
+}
+
+export function setTables(d: DB, n: number) {
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > LIMIT.tables) throw new ShopError("bad_count", "bad table count", { max: LIMIT.tables });
   return tx(d, () => {
-    const last = one(d, "select id from tables where kind = 'table' and active = 1 order by cast(label as integer) desc limit 1");
-    if (!last) return;
-    if (one(d, "select 1 from tabs where table_id = ? and status = 'open'", last.id as number)) throw new ShopError("table_busy", "table in use");
-    run(d, "update tables set active = 0 where id = ?", last.id as number);
+    const have = one(d, "select count(*) n from tables where kind = 'table' and active = 1")!.n as number;
+    if (n > have) for (let i = have; i < n; i++) addOneTable(d);
+    else if (n < have) dropTables(d, have - n);
+  });
+}
+
+// hidden, never deleted, old bills still point at them
+// rename and hide come in separately, so a rename still in flight can't be undone by the hide
+export function savePayMethod(d: DB, m: { id?: number; name?: string; active?: boolean; cash?: boolean }) {
+  return tx(d, () => {
+    if (m.id === undefined) {
+      const name = needName(m.name, LIMIT.pay);
+      return Number(run(d, "insert into pay_methods (name, cash, sort) values (?, ?, ?)", name, m.cash ? 1 : 0, nextSort(d, "pay_methods")).lastInsertRowid);
+    }
+    if (!one(d, "select 1 from pay_methods where id = ?", needId(m.id))) throw new ShopError("not_found", "no such method");
+    if (m.name !== undefined) run(d, "update pay_methods set name = ? where id = ?", needName(m.name, LIMIT.pay), m.id);
+    if (m.active !== undefined) run(d, "update pay_methods set active = ? where id = ?", m.active ? 1 : 0, m.id);
+    // with nothing left no bill could ever close
+    if (!one(d, "select 1 from pay_methods where active = 1")) throw new ShopError("last_method", "need one way to pay");
+    return m.id;
+  });
+}
+
+export function movePayMethod(d: DB, id: number, dir: -1 | 1) {
+  needId(id);
+  needDir(dir);
+  return tx(d, () => {
+    if (!one(d, "select 1 from pay_methods where id = ?", id)) throw new ShopError("not_found", "no such method");
+    reorder(d, "pay_methods", all(d, "select id from pay_methods order by sort, id").map((r) => r.id as number), id, dir);
   });
 }

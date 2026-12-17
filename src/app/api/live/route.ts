@@ -8,23 +8,32 @@ export async function GET(req: Request) {
   let stop = () => {};
   const stream = new ReadableStream({
     start(ctrl) {
-      const send = (v: number) => ctrl.enqueue(enc.encode(`data: ${v}\n\n`));
-      send(version());
-      const off = onChange(send);
-      // comment lines keep the connection from being dropped as idle
-      const ping = setInterval(() => ctrl.enqueue(enc.encode(": ping\n\n")), 15_000);
-      stop = () => {
-        off();
-        clearInterval(ping);
+      let done = false;
+      const write = (chunk: string) => {
+        try {
+          ctrl.enqueue(enc.encode(chunk));
+        } catch {
+          // the stream is already closed under us, so this listener is dead weight
+          stop();
+        }
       };
-      req.signal.addEventListener("abort", () => {
-        stop();
+      const off = onChange((v) => write(`data: ${v}\n\n`));
+      // a real event, unlike a comment line the page can see it. two missed and the tablet calls it offline
+      const beat = setInterval(() => write("event: beat\ndata: 1\n\n"), 10_000);
+      stop = () => {
+        if (done) return;
+        done = true;
+        off();
+        clearInterval(beat);
         try {
           ctrl.close();
         } catch {
           // already closed by the client going away, nothing to do
         }
-      });
+      };
+      write(`data: ${version()}\n\n`);
+      if (req.signal.aborted) stop();
+      else req.signal.addEventListener("abort", stop, { once: true });
     },
     cancel() {
       stop();

@@ -1,5 +1,6 @@
-import { me, shopDb, type Role } from "@/lib/auth";
+import { me, sameOrigin, shopDb, type Role } from "@/lib/auth";
 import { changed } from "@/lib/bus";
+import { once } from "@/lib/once";
 import * as shop from "@/lib/shop";
 
 type Act =
@@ -10,13 +11,20 @@ type Act =
   | { type: "unready"; lineId: string }
   | { type: "readyMany"; lineIds: string[] }
   | { type: "served"; lineId: string }
+  | { type: "servedMany"; lineIds: string[] }
+  | { type: "unserve"; lineId: string }
+  | { type: "takeOff"; lineId: string; qty: number; why: string | null }
+  | { type: "undoTakeOff"; cancelId: number }
   | { type: "askCancel"; lineId: string; qty: number }
   | { type: "decideCancel"; cancelId: number; accept: boolean }
   | { type: "soldOut"; itemId: number; soldOut: boolean }
   | { type: "note"; tabId: number; note: string | null }
   | { type: "move"; tabId: number; toTableId: number }
   | { type: "merge"; tabId: number; intoTabId: number }
-  | { type: "close"; tabId: number }
+  | { type: "close"; tabId: number; methodId: number | null; expect: number }
+  | { type: "reopen"; tabId: number }
+  | { type: "askBill"; tabId: number; asked: boolean }
+  | { type: "changePay"; tabId: number; methodId: number }
   | { type: "split"; tabId: number }
   | { type: "optionSoldOut"; optionId: number; soldOut: boolean };
 
@@ -28,36 +36,135 @@ const allowed: Record<Act["type"], Role[]> = {
   takeaway: floor,
   send: floor,
   served: floor,
+  servedMany: floor,
+  unserve: floor,
+  takeOff: ["cashier", "owner"],
+  undoTakeOff: ["cashier", "owner"],
   askCancel: floor,
   note: floor,
+  askBill: floor,
   move: floor,
   merge: floor,
   // who can close is per person (owner always, others if ticked in the editor), checked below
   close: ["waiter", "cashier", "owner"],
+  reopen: ["waiter", "cashier", "owner"],
+  changePay: ["waiter", "cashier", "owner"],
   split: floor,
   optionSoldOut: kitchen,
   ready: kitchen,
   readyMany: kitchen,
   unready: kitchen,
-  decideCancel: kitchen,
+  // the cashier sits by the counter and can answer for it when the counter tablet is off
+  decideCancel: [...kitchen, "cashier"],
   soldOut: kitchen,
 };
 
+class Bad extends Error {}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const id = (v: unknown) => {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1) throw new Bad();
+  return v;
+};
+const qty = (v: unknown) => {
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 99) throw new Bad();
+  return v;
+};
+const flag = (v: unknown) => {
+  if (typeof v !== "boolean") throw new Bad();
+  return v;
+};
+const text = (v: unknown, max: number) => {
+  if (typeof v !== "string") throw new Bad();
+  return v.trim().slice(0, max);
+};
+const maybeText = (v: unknown, max: number) => (v === null || v === undefined ? null : text(v, max) || null);
+const key = (v: unknown) => {
+  if (typeof v !== "string" || !/^[\w-]{1,64}$/.test(v)) throw new Bad();
+  return v;
+};
+const list = <T,>(v: unknown, max: number, one: (x: unknown) => T) => {
+  if (!Array.isArray(v) || v.length > max) throw new Bad();
+  return v.map(one);
+};
+
+function newLine(v: unknown): shop.NewLine {
+  if (!isObj(v)) throw new Bad();
+  return {
+    id: key(v.id),
+    itemId: id(v.itemId),
+    qty: qty(v.qty),
+    optionIds: list(v.optionIds, 30, id),
+    note: maybeText(v.note, 200),
+    parcel: v.parcel === undefined ? false : flag(v.parcel),
+  };
+}
+
+function parse(b: unknown): Act {
+  if (!isObj(b) || typeof b.type !== "string" || !Object.hasOwn(allowed, b.type)) throw new Bad();
+  switch (b.type as Act["type"]) {
+    case "open":
+      return { type: "open", tableId: id(b.tableId) };
+    case "takeaway":
+      return { type: "takeaway" };
+    case "send":
+      return { type: "send", tabId: id(b.tabId), lines: list(b.lines, 60, newLine) };
+    case "ready":
+    case "unready":
+    case "served":
+    case "unserve":
+      return { type: b.type, lineId: key(b.lineId) } as Act;
+    case "readyMany":
+    case "servedMany":
+      return { type: b.type, lineIds: list(b.lineIds, 200, key) } as Act;
+    case "askCancel":
+      return { type: "askCancel", lineId: key(b.lineId), qty: qty(b.qty) };
+    case "takeOff":
+      return { type: "takeOff", lineId: key(b.lineId), qty: qty(b.qty), why: maybeText(b.why, 120) };
+    case "undoTakeOff":
+      return { type: "undoTakeOff", cancelId: id(b.cancelId) };
+    case "decideCancel":
+      return { type: "decideCancel", cancelId: id(b.cancelId), accept: flag(b.accept) };
+    case "soldOut":
+      return { type: "soldOut", itemId: id(b.itemId), soldOut: flag(b.soldOut) };
+    case "optionSoldOut":
+      return { type: "optionSoldOut", optionId: id(b.optionId), soldOut: flag(b.soldOut) };
+    case "note":
+      return { type: "note", tabId: id(b.tabId), note: maybeText(b.note, 200) };
+    case "move":
+      return { type: "move", tabId: id(b.tabId), toTableId: id(b.toTableId) };
+    case "merge":
+      return { type: "merge", tabId: id(b.tabId), intoTabId: id(b.intoTabId) };
+    case "close": {
+      if (typeof b.expect !== "number" || !Number.isSafeInteger(b.expect) || b.expect < 0) throw new Bad();
+      return { type: "close", tabId: id(b.tabId), methodId: b.methodId === null ? null : id(b.methodId), expect: b.expect };
+    }
+    case "reopen":
+    case "split":
+      return { type: b.type, tabId: id(b.tabId) } as Act;
+    case "askBill":
+      return { type: "askBill", tabId: id(b.tabId), asked: flag(b.asked) };
+    case "changePay":
+      return { type: "changePay", tabId: id(b.tabId), methodId: id(b.methodId) };
+  }
+}
+
 export async function POST(req: Request) {
+  if (!sameOrigin(req)) return Response.json({ error: "bad_origin" }, { status: 403 });
   const who = await me();
   if (!who) return Response.json({ error: "login" }, { status: 401 });
-  const a = (await req.json()) as Act;
-  if (!allowed[a.type]?.includes(who.role))
-    return Response.json({ error: "not_allowed" }, { status: 403 });
+  let a: Act;
+  try {
+    a = parse(await req.json());
+  } catch (e) {
+    if (e instanceof Bad || e instanceof SyntaxError) return Response.json({ error: "bad_request" }, { status: 400 });
+    throw e;
+  }
+  if (!allowed[a.type].includes(who.role)) return Response.json({ error: "not_allowed" }, { status: 403 });
 
   const d = shopDb();
+  const key = req.headers.get("x-try");
   try {
-    if (
-      a.type === "readyMany" &&
-      (!Array.isArray(a.lineIds) ||
-        a.lineIds.some((id) => typeof id !== "string"))
-    )
-      return Response.json({ error: "bad_request" }, { status: 400 });
     // a counter login only touches its own counter's things
     if (who.role === "food" || who.role === "drink") {
       if (
@@ -87,7 +194,7 @@ export async function POST(req: Request) {
         out = { tabId: shop.openTable(d, a.tableId, who.id) };
         break;
       case "takeaway":
-        out = shop.newTakeaway(d, who.id);
+        out = once(key, who.id, () => shop.newTakeaway(d, who.id));
         break;
       case "send":
         out = shop.sendRound(d, a.tabId, who.id, a.lines);
@@ -104,8 +211,20 @@ export async function POST(req: Request) {
       case "served":
         shop.markServed(d, a.lineId, who.id);
         break;
+      case "servedMany":
+        out = { done: shop.markServedMany(d, a.lineIds, who.id) };
+        break;
+      case "unserve":
+        shop.unserve(d, a.lineId);
+        break;
+      case "takeOff":
+        out = once(key, who.id, () => ({ cancelId: shop.takeOff(d, a.lineId, a.qty, a.why, who.id) }));
+        break;
+      case "undoTakeOff":
+        shop.undoTakeOff(d, a.cancelId, who.id);
+        break;
       case "askCancel":
-        out = { cancelId: shop.askCancel(d, a.lineId, a.qty, who.id) };
+        out = once(key, who.id, () => ({ cancelId: shop.askCancel(d, a.lineId, a.qty, who.id) }));
         break;
       case "decideCancel":
         shop.decideCancel(d, a.cancelId, a.accept, who.id);
@@ -116,6 +235,9 @@ export async function POST(req: Request) {
       case "note":
         shop.setTabNote(d, a.tabId, a.note);
         break;
+      case "askBill":
+        shop.askBill(d, a.tabId, a.asked);
+        break;
       case "move":
         shop.moveTab(d, a.tabId, a.toTableId);
         break;
@@ -123,12 +245,21 @@ export async function POST(req: Request) {
         shop.mergeTab(d, a.tabId, a.intoTabId);
         break;
       case "close":
-        if (!who.canClose)
+      case "reopen":
+      case "changePay":
+        // anyone can let go of a table that was opened by mistake, there's no money in it
+        if (
+          !who.canClose &&
+          !(a.type === "close" && a.methodId === null && shop.billTotal(d, a.tabId) === 0)
+        )
           return Response.json({ error: "not_allowed" }, { status: 403 });
-        shop.closeTab(d, a.tabId);
+        if (a.type === "close")
+          shop.closeTab(d, a.tabId, { methodId: a.methodId, expect: a.expect }, who.id);
+        else if (a.type === "reopen") shop.reopenTab(d, a.tabId, who.id);
+        else shop.changePayMethod(d, a.tabId, a.methodId, who.id);
         break;
       case "split":
-        out = { tabId: shop.splitTab(d, a.tabId, who.id) };
+        out = once(key, who.id, () => ({ tabId: shop.splitTab(d, a.tabId, who.id) }));
         break;
       case "optionSoldOut":
         shop.setOptionSoldOut(d, a.optionId, a.soldOut);

@@ -1,4 +1,7 @@
 import { tx, type DB } from "./db";
+import { dayStart } from "./my";
+
+export { dayStart } from "./my";
 
 export type Station = "food" | "drink";
 export type LineStatus = "queued" | "ready" | "served" | "cancelled";
@@ -15,13 +18,6 @@ const one = (d: DB, sql: string, ...args: (string | number | null)[]) =>
   d.prepare(sql).get(...args) as Row | undefined;
 const run = (d: DB, sql: string, ...args: (string | number | null)[]) =>
   d.prepare(sql).run(...args);
-
-// shop day starts 5am Yangon time (UTC+6:30, no daylight saving)
-const YANGON = 6.5 * 3600_000;
-export function dayStart(now = Date.now()) {
-  const local = now + YANGON - 5 * 3600_000;
-  return local - (local % 86400_000) - YANGON + 5 * 3600_000;
-}
 
 export function openTabFor(d: DB, tableId: number): number | null {
   const r = one(d, "select id from tabs where table_id = ? and status = 'open'", tableId);
@@ -42,14 +38,17 @@ export function openTable(d: DB, tableId: number, waiterId: number, now = Date.n
 export function newTakeaway(d: DB, waiterId: number, now = Date.now()) {
   return tx(d, () => {
     const since = dayStart(now);
+    // highest number handed out today, not a count: one that moved to a table still used its number.
+    // one still waiting from yesterday keeps its number too, two bags called 1 is how they get swapped
     const n = one(
       d,
-      `select count(*) c from tables t where t.kind = 'takeaway'
-       and exists (select 1 from tabs where table_id = t.id and opened_at >= ?)`,
+      `select coalesce(max(cast(t.label as integer)), 0) n from tables t where t.kind = 'takeaway'
+       and (t.created_at >= ? or exists (select 1 from tabs where table_id = t.id and (opened_at >= ? or status = 'open')))`,
       since,
-    )!.c as number;
+      since,
+    )!.n as number;
     const label = String(n + 1);
-    const tr = run(d, "insert into tables (label, kind, sort) values (?, 'takeaway', 1000)", label);
+    const tr = run(d, "insert into tables (label, kind, sort, created_at) values (?, 'takeaway', 1000, ?)", label, now);
     const tableId = Number(tr.lastInsertRowid);
     const r = run(d, "insert into tabs (table_id, waiter_id, opened_at) values (?, ?, ?)", tableId, waiterId, now);
     return { tableId, tabId: Number(r.lastInsertRowid), label };
@@ -62,15 +61,17 @@ export type NewLine = { id: string; itemId: number; qty: number; optionIds: numb
 // (bad wifi, double tap) only stores it once
 export function sendRound(d: DB, tabId: number, waiterId: number, lines: NewLine[], now = Date.now()) {
   return tx(d, () => {
+    // a retry of a round that already went in is fine even if the table closed since,
+    // the waiter should hear "sent", not "not sent"
+    const fresh = lines.filter((l) => !one(d, "select 1 from lines where id = ?", l.id));
+    if (fresh.length === 0) return { round: null, added: 0 };
     const tab = one(d, "select status from tabs where id = ?", tabId);
     if (!tab || tab.status !== "open") throw new ShopError("tab_closed", "table is not open");
 
-    const fresh = lines.filter((l) => !one(d, "select 1 from lines where id = ?", l.id));
-    if (fresh.length === 0) return { round: null, added: 0 };
-
     const soldOut: string[] = [];
     const prepared = fresh.map((l) => {
-      if (!Number.isInteger(l.qty) || l.qty < 1) throw new ShopError("bad_qty", "bad quantity");
+      if (!Number.isInteger(l.qty) || l.qty < 1 || l.qty > 99) throw new ShopError("bad_qty", "bad quantity");
+      if (new Set(l.optionIds).size !== l.optionIds.length) throw new ShopError("dup_option", "same choice twice");
       const item = one(
         d,
         `select i.id, i.name, i.price, i.parcel_extra, i.sold_out, c.station from items i
@@ -78,26 +79,43 @@ export function sendRound(d: DB, tabId: number, waiterId: number, lines: NewLine
         l.itemId,
       );
       if (!item) throw new ShopError("no_item", "item not found");
-      if (item.sold_out) soldOut.push(item.name as string);
+      if (isOut(item.sold_out, now)) soldOut.push(item.name as string);
 
+      const groups: { id: number; multi: boolean; name: string }[] = [];
       const picked: PickedOption[] = l.optionIds.map((oid) => {
         const o = one(
           d,
-          `select o.name, o.price, o.is_default, o.sold_out, g.name gname from options o
+          `select o.name, o.price, o.is_default, o.sold_out, g.id gid, g.multi, g.name gname from options o
            join option_groups g on g.id = o.group_id where o.id = ? and g.item_id = ?`,
           oid,
           l.itemId,
         );
         if (!o) throw new ShopError("bad_option", "option does not belong to item");
-        if (o.sold_out) soldOut.push(`${item.name} (${o.name})`);
-        return { group: o.gname as string, name: o.name as string, price: o.price as number, isDefault: !!o.is_default };
+        if (isOut(o.sold_out, now)) soldOut.push(`${item.name} (${o.name})`);
+        const g = { id: o.gid as number, multi: !!o.multi, name: o.gname as string };
+        groups.push(g);
+        return { group: g.name, name: o.name as string, price: o.price as number, isDefault: !!o.is_default };
       });
+      for (const g of groups) {
+        if (!g.multi && groups.filter((x) => x.id === g.id).length > 1) throw new ShopError("too_many_options", "one choice only", g.name);
+      }
+      // a pick-one group always needs an answer. groups with nothing in them can't be answered, skip those
+      const unanswered = one(
+        d,
+        `select g.name from option_groups g where g.item_id = ? and g.multi = 0
+         and exists (select 1 from options where group_id = g.id)
+         and g.id not in (${groups.map((g) => g.id).join(",") || "0"}) order by g.sort, g.id`,
+        l.itemId,
+      );
+      if (unanswered) throw new ShopError("option_missing", "pick one", unanswered.name as string);
       // parcel can cost more (cup, bag), so the extra is part of the line's price
       const unit = (item.price as number) + picked.reduce((s, o) => s + o.price, 0) + (l.parcel ? (item.parcel_extra as number) : 0);
       return { l, item, picked, unit };
     });
     if (soldOut.length) throw new ShopError("sold_out", "sold out", soldOut);
 
+    // they ordered more, so they are not paying yet
+    run(d, "update tabs set bill_asked_at = null where id = ?", tabId);
     const round = ((one(d, "select max(round) r from lines where tab_id = ?", tabId)!.r as number | null) ?? 0) + 1;
     for (const p of prepared) {
       run(
@@ -171,6 +189,8 @@ function pendingQty(d: DB, lineId: string) {
 export function markServed(d: DB, lineId: string, by: number, now = Date.now()) {
   return tx(d, () => {
     const l = line(d, lineId);
+    // two waiters tapped the same one, it's on the table either way
+    if (l.status === "served") return;
     if (l.status !== "ready") throw new ShopError("bad_state", "not ready");
     // the kitchen still has to answer a cancel on this one, don't let it walk out
     if (pendingQty(d, lineId) > 0) throw new ShopError("cancel_pending", "cancel waiting for kitchen");
@@ -178,9 +198,89 @@ export function markServed(d: DB, lineId: string, by: number, now = Date.now()) 
   });
 }
 
+// served by mistake. only while the table is still open and nobody has forgotten about it
+export function unserve(d: DB, lineId: string, now = Date.now()) {
+  return tx(d, () => {
+    const l = line(d, lineId);
+    if (l.status !== "served") throw new ShopError("bad_state", "not served");
+    if (!isOpenTab(d, l.tab_id as number)) throw new ShopError("tab_closed", "table is not open");
+    if (now - (l.served_at as number) > 10 * 60_000) throw new ShopError("too_old", "served a while ago");
+    run(d, "update lines set status = 'ready', served_at = null, served_by = null where id = ?", lineId);
+  });
+}
+
+// the whole ready pile for a table at once. same as markServed but skips what can't go instead of failing the lot
+export function markServedMany(d: DB, lineIds: string[], by: number, now = Date.now()) {
+  return tx(d, () => {
+    const done: string[] = [];
+    for (const id of new Set(lineIds)) {
+      const r = run(
+        d,
+        `update lines set status = 'served', served_at = ?, served_by = ? where id = ? and status = 'ready'
+         and not exists (select 1 from cancels where line_id = lines.id and status = 'pending')`,
+        now,
+        by,
+        id,
+      );
+      if (Number(r.changes) > 0) done.push(id);
+    }
+    return done;
+  });
+}
+
+// the customer already got it but shouldn't pay (wrong dish, spilled). goes in as an accepted cancel so
+// the bill drops and the line stays on the tab with who and why
+export function takeOff(d: DB, lineId: string, qty: number, why: string | null, by: number, now = Date.now()) {
+  return tx(d, () => {
+    const l = line(d, lineId);
+    if (l.status !== "served") throw new ShopError("bad_state", "not served");
+    if (!isOpenTab(d, l.tab_id as number)) throw new ShopError("tab_closed", "table is not open");
+    if (!Number.isInteger(qty) || qty < 1 || qty > liveQty(d, lineId)) throw new ShopError("bad_qty", "bad quantity");
+    const reason = why?.trim().slice(0, 120);
+    if (!reason) throw new ShopError("no_reason", "needs a reason");
+    logBill(d, "off", l.tab_id as number, by, (l.unit_price as number) * qty, `${l.name} ×${qty} · ${reason}`, now);
+    const r = run(
+      d,
+      "insert into cancels (line_id, qty, status, asked_by, asked_at, decided_by, decided_at, why) values (?, ?, 'accepted', ?, ?, ?, ?, ?)",
+      lineId,
+      qty,
+      by,
+      now,
+      by,
+      now,
+      reason,
+    );
+    return Number(r.lastInsertRowid);
+  });
+}
+
+// tapped the wrong thing. the cancel row stays, marked refused, so nothing disappears from the record
+export function undoTakeOff(d: DB, cancelId: number, by: number, now = Date.now()) {
+  return tx(d, () => {
+    const c = one(d, "select * from cancels where id = ? and status = 'accepted' and why is not null", cancelId);
+    if (!c) throw new ShopError("no_cancel", "not found");
+    const l = line(d, c.line_id as string);
+    if (!isOpenTab(d, l.tab_id as number)) throw new ShopError("tab_closed", "table is not open");
+    run(d, "update cancels set status = 'refused' where id = ?", cancelId);
+    logBill(d, "off_undone", l.tab_id as number, by, (l.unit_price as number) * (c.qty as number), `${l.name} ×${c.qty}`, now);
+  });
+}
+
+export type BillEvent = "off" | "off_undone" | "reopen" | "method" | "cancelled" | "empty" | "float";
+
+// anything that changes money after the fact lands here, the owner reads it in the day view
+export function logBill(d: DB, what: BillEvent, tabId: number | null, by: number, amount: number, detail: string | null, now: number) {
+  run(d, "insert into bill_log (at, by, what, tab_id, amount, detail) values (?, ?, ?, ?, ?, ?)", now, by, what, tabId, amount, detail);
+}
+
+function isOpenTab(d: DB, tabId: number) {
+  return one(d, "select status from tabs where id = ?", tabId)?.status === "open";
+}
+
 export function askCancel(d: DB, lineId: string, qty: number, by: number, now = Date.now()) {
   return tx(d, () => {
     const l = line(d, lineId);
+    if (!isOpenTab(d, l.tab_id as number)) throw new ShopError("tab_closed", "table is not open");
     if (l.status !== "queued" && l.status !== "ready") throw new ShopError("bad_state", "can't cancel this one here");
     const left = liveQty(d, lineId) - pendingQty(d, lineId);
     if (!Number.isInteger(qty) || qty < 1 || qty > left) throw new ShopError("bad_qty", "bad quantity");
@@ -198,14 +298,25 @@ export function decideCancel(d: DB, cancelId: number, accept: boolean, by: numbe
     const l = line(d, c.line_id as string);
     if (l.status !== "queued" && l.status !== "ready") accept = false;
     run(d, "update cancels set status = ?, decided_by = ?, decided_at = ? where id = ?", accept ? "accepted" : "refused", by, now, cancelId);
+    // the kitchen answers these. when the till does it instead the owner should see it, food that
+    // was made and paid for could disappear this way
+    const role = one(d, "select role from staff where id = ?", by)?.role;
+    if (accept && (role === "cashier" || role === "owner"))
+      logBill(d, "cancelled", l.tab_id as number, by, (l.unit_price as number) * (c.qty as number), `${l.name} ×${c.qty}`, now);
     if (accept && liveQty(d, c.line_id as string) <= 0) {
       run(d, "update lines set status = 'cancelled' where id = ?", c.line_id as string);
     }
   });
 }
 
-export function setSoldOut(d: DB, itemId: number, soldOut: boolean) {
-  run(d, "update items set sold_out = ? where id = ?", soldOut ? 1 : 0, itemId);
+// sold_out holds when it ran out. it only counts for that shop day, so nobody has to
+// remember to put things back on in the morning
+export function isOut(soldOut: unknown, now = Date.now()) {
+  return (soldOut as number) > 0 && (soldOut as number) >= dayStart(now);
+}
+
+export function setSoldOut(d: DB, itemId: number, soldOut: boolean, now = Date.now()) {
+  run(d, "update items set sold_out = ? where id = ?", soldOut ? now : 0, itemId);
 }
 
 // two groups at one table get their own orders: 1က, 1ခ, ...
@@ -242,12 +353,18 @@ function freePart(d: DB, tableId: number, now: number) {
   return next;
 }
 
-export function setOptionSoldOut(d: DB, optionId: number, soldOut: boolean) {
-  run(d, "update options set sold_out = ? where id = ?", soldOut ? 1 : 0, optionId);
+export function setOptionSoldOut(d: DB, optionId: number, soldOut: boolean, now = Date.now()) {
+  run(d, "update options set sold_out = ? where id = ?", soldOut ? now : 0, optionId);
+}
+
+export function askBill(d: DB, tabId: number, asked: boolean, now = Date.now()) {
+  const r = run(d, "update tabs set bill_asked_at = ? where id = ? and status = 'open'", asked ? now : null, tabId);
+  if (!r.changes) throw new ShopError("tab_closed", "table is not open");
 }
 
 export function setTabNote(d: DB, tabId: number, note: string | null) {
-  run(d, "update tabs set note = ? where id = ?", note?.trim() || null, tabId);
+  const r = run(d, "update tabs set note = ? where id = ? and status = 'open'", note?.trim().slice(0, 200) || null, tabId);
+  if (!r.changes) throw new ShopError("tab_closed", "table is not open");
 }
 
 function retireTakeaway(d: DB, tableId: number) {
@@ -258,6 +375,7 @@ export function moveTab(d: DB, tabId: number, toTableId: number) {
   return tx(d, () => {
     const tab = one(d, "select table_id, status from tabs where id = ?", tabId);
     if (!tab || tab.status !== "open") throw new ShopError("tab_closed", "table is not open");
+    if (!one(d, "select 1 from tables where id = ? and active = 1 and kind = 'table'", toTableId)) throw new ShopError("no_table", "table not found");
     if (openTabFor(d, toTableId)) throw new ShopError("table_busy", "that table is taken");
     // a split part moving to its own table is just that table now
     run(d, "update tabs set table_id = ?, part = null where id = ?", toTableId, tabId);
@@ -281,15 +399,87 @@ export function mergeTab(d: DB, fromTabId: number, intoTabId: number, now = Date
   });
 }
 
-export function closeTab(d: DB, tabId: number, now = Date.now()) {
+export function billTotal(d: DB, tabId: number) {
+  return one(
+    d,
+    `select coalesce(sum(l.unit_price * (l.qty - coalesce((select sum(qty) from cancels where line_id = l.id and status = 'accepted'), 0))), 0) t
+     from lines l where l.tab_id = ? and l.status != 'cancelled'`,
+    tabId,
+  )!.t as number;
+}
+
+function payMethod(d: DB, id: number) {
+  const m = one(d, "select id, name from pay_methods where id = ? and active = 1", id);
+  if (!m) throw new ShopError("bad_method", "no such way to pay");
+  return m;
+}
+
+// expect is the total the cashier was looking at. if a cancel or a new round landed
+// since, stop them so they don't take the wrong amount
+export function closeTab(d: DB, tabId: number, pay: { methodId: number | null; expect: number }, by: number, now = Date.now()) {
   return tx(d, () => {
-    const tab = one(d, "select status from tabs where id = ?", tabId);
+    const tab = one(d, "select status, table_id from tabs where id = ?", tabId);
     if (!tab || tab.status !== "open") throw new ShopError("tab_closed", "table is not open");
     const waiting = one(d, "select count(*) c from lines where tab_id = ? and status in ('queued','ready')", tabId)!.c as number;
     if (waiting > 0) throw new ShopError("not_done", "food still coming", waiting);
-    run(d, "update tabs set status = 'closed', closed_at = ? where id = ?", now, tabId);
-    const t = one(d, "select table_id from tabs where id = ?", tabId);
-    if (t) retireTakeaway(d, t.table_id as number);
+    const total = billTotal(d, tabId);
+    if (total !== pay.expect) throw new ShopError("bill_changed", "bill changed", total);
+    // nothing to pay (opened by mistake, all cancelled) closes without a method
+    const m = total === 0 && pay.methodId === null ? { id: null, name: null } : payMethod(d, pay.methodId ?? 0);
+    run(
+      d,
+      "update tabs set status = 'closed', closed_at = ?, total = ?, pay_method = ?, pay_method_id = ?, closed_by = ? where id = ?",
+      now,
+      total,
+      m.name as string | null,
+      m.id as number | null,
+      by,
+      tabId,
+    );
+    if (total === 0) {
+      const was = one(d, "select coalesce(sum(unit_price * qty), 0) t from lines where tab_id = ?", tabId)!.t as number;
+      if (was > 0) logBill(d, "empty", tabId, by, was, null, now);
+    }
+    retireTakeaway(d, tab.table_id as number);
+  });
+}
+
+// for "closed the wrong table". only today's, and not if someone has sat down there since
+export function reopenTab(d: DB, tabId: number, by: number, now = Date.now()) {
+  return tx(d, () => {
+    const tab = one(d, "select status, table_id, part, closed_at, total, pay_method from tabs where id = ?", tabId);
+    // no total means it was merged into another table, not paid. nothing to bring back
+    if (!tab || tab.status !== "closed" || tab.total === null) throw new ShopError("not_closed", "not closed");
+    if ((tab.closed_at as number) < dayStart(now)) throw new ShopError("too_old", "closed before today");
+    const taken = one(
+      d,
+      "select 1 from tabs where table_id = ? and status = 'open' and coalesce(part, '') = coalesce(?, '')",
+      tab.table_id as number,
+      (tab.part as string) ?? null,
+    );
+    if (taken) throw new ShopError("table_taken", "table is in use again");
+    const t = one(d, "select kind, active from tables where id = ?", tab.table_id as number)!;
+    if (t.kind === "table" && !t.active) throw new ShopError("table_taken", "table was removed");
+    run(
+      d,
+      "update tabs set status = 'open', closed_at = null, total = null, pay_method = null, pay_method_id = null, closed_by = null, bill_asked_at = null where id = ?",
+      tabId,
+    );
+    run(d, "update tables set active = 1 where id = ? and kind = 'takeaway'", tab.table_id as number);
+    if (tab.total) logBill(d, "reopen", tabId, by, tab.total as number, tab.pay_method as string | null, now);
+  });
+}
+
+export function changePayMethod(d: DB, tabId: number, methodId: number, by: number, now = Date.now()) {
+  return tx(d, () => {
+    const tab = one(d, "select status, closed_at, total, pay_method, pay_method_id from tabs where id = ?", tabId);
+    if (!tab || tab.status !== "closed") throw new ShopError("not_closed", "not closed");
+    // older days are counted and done
+    if ((tab.closed_at as number) < dayStart(now)) throw new ShopError("too_old", "closed before today");
+    const m = payMethod(d, methodId);
+    if (m.id === tab.pay_method_id) return;
+    logBill(d, "method", tabId, by, (tab.total as number) ?? 0, `${tab.pay_method ?? "?"} → ${m.name}`, now);
+    run(d, "update tabs set pay_method = ?, pay_method_id = ? where id = ?", m.name as string, m.id as number, tabId);
   });
 }
 

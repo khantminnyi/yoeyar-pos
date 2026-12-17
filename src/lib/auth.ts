@@ -36,49 +36,90 @@ const sign = (v: string) => crypto.createHmac("sha256", secret()).update(v).dige
 
 // only the owner gets in from outside. waiters and kitchen have to be on the
 // shop wifi, which means no tunnel header and a local address in the url
-const localHost = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|[^.]+\.local$)/;
+const byte = "(25[0-5]|2[0-4]\\d|1?\\d?\\d)";
+const localHost = new RegExp(
+  `^(localhost|127(\\.${byte}){3}|10(\\.${byte}){3}|192\\.168(\\.${byte}){2}|172\\.(1[6-9]|2\\d|3[01])(\\.${byte}){2}|[a-z0-9-]+\\.local)(:\\d+)?$`,
+  "i",
+);
 export async function isRemote() {
   const h = await headers();
   if (h.has("cf-connecting-ip")) return true;
   return !localHost.test(h.get("host") ?? "");
 }
 
-// 5 wrong pins locks that person for a minute
-const tries = new Map<number, { n: number; until: number }>();
+// the cookie signs the id together with the current pin, so a changed pin or a deactivated
+// person stops working at once without keeping a session list
+const cookieSig = (id: number, pin: string) => sign(`${id}:${pin}`);
+
+function sameSig(a: string, b: string) {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+// posts from another site carry an Origin that isn't ours. no Origin (curl, same-site navigation) passes
+export function sameOrigin(req: Request) {
+  const origin = req.headers.get("origin");
+  if (origin === null) return true;
+  try {
+    return new URL(origin).host === req.headers.get("host");
+  } catch {
+    return false;
+  }
+}
+
+// 5 wrong pins locks that person. on the shop wifi that's a minute. from outside it grows
+// 1, 5, 30 minutes and then a day, a 4 digit pin doesn't last long against patient guessing. outside tries are counted apart so nobody can lock the owner out in the shop
+type Tries = { n: number; until: number; level: number; last: number };
+const tries = new Map<string, Tries>();
+const remoteLocks = [60_000, 5 * 60_000, 30 * 60_000, 24 * 3600_000];
 
 export async function me(): Promise<Me | null> {
   const raw = (await cookies()).get(COOKIE)?.value;
   if (!raw) return null;
   const [id, sig] = raw.split(".");
-  if (!id || !sig || sign(id) !== sig) return null;
-  const s = shopDb().prepare("select id, name, role, can_close from staff where id = ? and active = 1").get(Number(id)) as
-    | { id: number; name: string; role: Role; can_close: number }
+  if (!id || !sig) return null;
+  const s = shopDb().prepare("select id, name, role, pin, can_close from staff where id = ? and active = 1").get(Number(id)) as
+    | { id: number; name: string; role: Role; pin: string; can_close: number }
     | undefined;
-  if (!s) return null;
+  if (!s || !sameSig(cookieSig(s.id, s.pin), sig)) return null;
   if (s.role !== "owner" && (await isRemote())) return null;
   return { id: s.id, name: s.name, role: s.role, canClose: s.role === "owner" || !!s.can_close };
 }
 
-export async function logIn(staffId: number, pin: string): Promise<Me | null> {
-  const t = tries.get(staffId);
-  if (t && t.until > Date.now()) return null;
+export type LogIn = { me: Me } | { error: "wrong_pin" } | { error: "remote" } | { error: "locked"; secs: number };
+
+export async function logIn(staffId: number, pin: string, now = Date.now()): Promise<LogIn> {
+  const remote = await isRemote();
+  const key = `${staffId}:${remote ? "r" : "l"}`;
+  const t = tries.get(key);
+  if (t && t.until > now) return { error: "locked", secs: Math.ceil((t.until - now) / 1000) };
   const s = shopDb().prepare("select id, name, role, pin, can_close from staff where id = ? and active = 1").get(staffId) as
     | (Me & { pin: string; can_close: number })
     | undefined;
-  if (!s || s.pin !== pin) {
-    const n = (t?.n ?? 0) + 1;
-    tries.set(staffId, { n: n >= 5 ? 0 : n, until: n >= 5 ? Date.now() + 60_000 : 0 });
-    return null;
+  if (!s) return { error: "wrong_pin" };
+  // told before the pin is checked so remote guesses don't count and don't leak anything
+  if (s.role !== "owner" && remote) return { error: "remote" };
+  if (!sameSig(sign(`pin:${s.pin}`), sign(`pin:${pin}`))) {
+    // a few quiet days forgive old strikes
+    const old = t && now - t.last < 72 * 3600_000 ? t : undefined;
+    const n = (old?.n ?? 0) + 1;
+    if (n < 5) {
+      tries.set(key, { n, until: 0, level: old?.level ?? 0, last: now });
+      return { error: "wrong_pin" };
+    }
+    const wait = remote ? remoteLocks[Math.min(old?.level ?? 0, remoteLocks.length - 1)] : 60_000;
+    tries.set(key, { n: 0, until: now + wait, level: remote ? (old?.level ?? 0) + 1 : 0, last: now });
+    return { error: "locked", secs: wait / 1000 };
   }
-  tries.delete(staffId);
-  if (s.role !== "owner" && (await isRemote())) return null;
-  (await cookies()).set(COOKIE, `${s.id}.${sign(String(s.id))}`, {
+  tries.delete(key);
+  (await cookies()).set(COOKIE, `${s.id}.${cookieSig(s.id, s.pin)}`, {
     httpOnly: true,
     sameSite: "lax",
     path: "/",
     maxAge: 60 * 60 * 24 * 60,
   });
-  return { id: s.id, name: s.name, role: s.role, canClose: s.role === "owner" || !!s.can_close };
+  return { me: { id: s.id, name: s.name, role: s.role, canClose: s.role === "owner" || !!s.can_close } };
 }
 
 export async function logOut() {

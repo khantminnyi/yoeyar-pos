@@ -11,17 +11,17 @@ export function Chips({ options, note, parcel, big }: { options: PickedOption[];
   return (
     <div className="mt-1 flex flex-wrap gap-1.5">
       {parcel && (
-        <span className={`flex items-center gap-1 rounded-sm bg-ink leading-[1.75] font-semibold text-white ${size}`}>
+        <span className={`flex items-center gap-1 rounded-sm bg-ink leading-[1.8] font-semibold text-white ${size}`}>
           <Icon name="bag" size={big ? 16 : 14} />
           ပါဆယ်
         </span>
       )}
       {shown.map((o) => (
-        <span key={o.group + o.name} className={`rounded-sm bg-[#e9eeeb] leading-[1.75] text-[#38423d] ${size}`}>
+        <span key={o.group + o.name} className={`rounded-sm bg-[#e9eeeb] leading-[1.8] text-[#38423d] ${size}`}>
           {o.name}
         </span>
       ))}
-      {note && <span className={`rounded-sm bg-note-light leading-[1.75] font-semibold text-note ${size}`}>{note}</span>}
+      {note && <span className={`rounded-sm bg-note-light leading-[1.8] font-semibold text-note ${size}`}>{note}</span>}
     </div>
   );
 }
