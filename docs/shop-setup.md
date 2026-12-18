@@ -1,0 +1,97 @@
+# setting up the shop laptop
+
+checklist for the laptop and the tablets. works on windows or linux, pick the bits for the one the laptop has.
+
+## laptop
+
+- [ ] install node 22, git, then pnpm: `npm install -g pnpm@10`
+  - linux: get node from nodesource or the distro, not nvm, or systemd can't find it
+- [ ] get the code and build it
+  ```
+  git clone https://github.com/khantminnyi/yoeyar-pos.git
+  cd yoeyar-pos
+  pnpm install --frozen-lockfile
+  pnpm build
+  ```
+- [ ] start it once by hand (`scripts\start-shop.cmd` or `bash scripts/start-shop.sh`). first run makes `data/shop.db` and puts random staff pins in `data/first-pins.txt`. log in as owner, change every pin, delete that file
+- [ ] router: give the laptop a fixed ip (dhcp reservation for its mac address). write the ip on the laptop with a marker. plug it into the router with a cable if you can
+- [ ] staff wifi and customer wifi are two different networks. anyone on the staff wifi can reach the login page and guess pins
+- [ ] usb backup copy: make a folder on the stick, then put it in `.env.local` and restart the server
+  ```
+  SHOP_BACKUP_DIR=E:\yoeyar-backups
+  SHOP_BACKUP_DIR=/media/shop/USB/yoeyar-backups
+  ```
+  the owner screen says if it can't write there. on windows give the stick a fixed letter in disk management so it doesn't move
+
+### start on boot, windows
+
+- [ ] first time node asks through the firewall, allow private networks. the shop wifi has to be set to private, not public, or the tablets can't reach it
+- [ ] win+r, `shell:startup`, make a shortcut there to `scripts\start-shop.cmd`. set it to run minimised
+- [ ] log in by itself after a power cut: settings > accounts > sign-in options, turn off "only allow windows hello sign-in", then win+r `netplwiz`, untick "users must enter a user name and password"
+- [ ] never sleep, closing the lid does nothing, plugged in or on battery (power cuts). settings > power, or in an admin terminal:
+  ```
+  powercfg /change standby-timeout-ac 0
+  powercfg /change standby-timeout-dc 0
+  powercfg /change hibernate-timeout-ac 0
+  powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0
+  powercfg /setdcvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0
+  powercfg /setactive SCHEME_CURRENT
+  ```
+- [ ] windows update: set active hours to the shop's opening hours so it doesn't restart mid service
+- [ ] if the bios has "power on after ac loss", turn it on
+
+### start on boot, linux
+
+- [ ] `/etc/systemd/system/yoeyar.service`, change `shop` to the real user and folder:
+  ```
+  [Unit]
+  Description=yoeyar pos
+  After=network-online.target
+  Wants=network-online.target
+
+  [Service]
+  User=shop
+  WorkingDirectory=/home/shop/yoeyar-pos
+  ExecStart=/bin/bash /home/shop/yoeyar-pos/scripts/start-shop.sh
+  Restart=always
+  RestartSec=5
+
+  [Install]
+  WantedBy=multi-user.target
+  ```
+  then `sudo systemctl daemon-reload && sudo systemctl enable --now yoeyar`. check with `systemctl status yoeyar`
+- [ ] never sleep: `sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target`
+- [ ] lid does nothing: in `/etc/systemd/logind.conf` set `HandleLidSwitch=ignore` and `HandleLidSwitchExternalPower=ignore`, then reboot
+- [ ] firewall (if ufw is on): `sudo ufw allow from 192.168.0.0/16 to any port 3000`
+
+## each tablet
+
+- [ ] on the staff wifi
+- [ ] chrome, open `chrome://flags`, find "insecure origins treated as secure", put in `http://<laptop ip>:3000`, enable, relaunch. without this chrome treats the shop server as an unsafe site: the home screen icon opens a normal tab with the address bar, and the "can't reach the server" page doesn't work
+- [ ] open `http://<laptop ip>:3000`. the number, not a name, or logins get refused
+- [ ] chrome menu (three dots) > add to home screen > install. icon says ရိုးရာ and opens full screen
+- [ ] screen timeout off while charging (developer options > stay awake) or the longest one there is
+- [ ] say no if chrome asks about notifications, nothing uses them
+- [ ] auto rotate on or off, the app works both ways
+
+## updating
+
+stop the server first, the update script won't run while it's up.
+
+- windows: close the server window, run `scripts\update-shop.cmd`, then `scripts\start-shop.cmd` (or restart the laptop)
+- linux: `sudo systemctl stop yoeyar`, `bash scripts/update-shop.sh`, `sudo systemctl start yoeyar`
+
+it does git pull, pnpm install, pnpm build. `data/` is never touched.
+
+## going back to a backup
+
+1. stop the server
+2. `node scripts/restore.mjs data/backups/<file>` (or a file from the usb folder)
+3. start the server
+
+the database it replaces is kept next to it as `shop-before-restore-<time>.db`.
+
+## when something's wrong
+
+- server log is `data/server.log`. it starts again by itself 5 seconds after it stops
+- tablets say they can't connect: is the laptop on, awake, on the same wifi, same ip?

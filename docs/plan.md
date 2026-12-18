@@ -11,7 +11,7 @@ order system for the tea house. waiters take orders on tablets, food counter and
 ## setup in the shop
 
 - one old laptop runs the server. next.js + sqlite (node's built in `node:sqlite`). plugged into the router with a cable if possible
-- tablets open `http://<laptop ip>` from a home screen shortcut. laptop gets a fixed ip from the router
+- tablets open `http://<laptop ip>:3000` from a home screen icon (ရိုးရာ). laptop gets a fixed ip from the router. steps in docs/shop-setup.md
 - staff wifi separate from customer wifi. not optional: anyone on the tablets' wifi can reach the login page and try pins
 - internet going down doesn't matter, everything is on the shop wifi
 - me from KL: tailscale for ssh. viewing from outside (me + parents): cloudflare tunnel + email login, needs a domain (~$10/yr), do this after stage 1 works

@@ -1,0 +1,3 @@
+# cmd needs crlf, bash chokes on it
+*.cmd text eol=crlf
+*.sh text eol=lf

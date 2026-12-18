@@ -19,6 +19,8 @@ open http://localhost:3000. first run makes `data/shop.db` with a sample menu, 2
 
 on the shop laptop use `pnpm build` then `pnpm start`, and point the tablets at the laptop's ip address. use the number, not a name, or staff logins get refused.
 
+setting up the shop laptop and tablets, start on boot, updating: `docs/shop-setup.md`.
+
 the demo staff and the demo menu are only there so the screens aren't empty. replace them before opening. the owner screen has a button to clear the menu while there are no orders yet, or load a whole menu from a text file (format at the top of the script):
 
 ```

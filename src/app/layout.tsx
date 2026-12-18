@@ -13,6 +13,7 @@ const my = Noto_Sans_Myanmar({
 
 export const metadata: Metadata = {
   title: "ရိုးရာ",
+  icons: { apple: "/apple-touch-icon.png" },
 };
 
 export const viewport: Viewport = {
