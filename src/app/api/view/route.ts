@@ -26,6 +26,11 @@ export async function GET(req: Request) {
       if (!who.canClose) return Response.json({ error: "not_allowed" }, { status: 403 });
       return Response.json({ paid: views.paidSince(d, dayStart()), methods: views.payMethods(d), showTotals: who.role !== "waiter" });
       // a waiter allowed to close sees each bill to fix a mistake, just not the day's totals laid out
+    case "paidbill": {
+      if (!who.canClose) return Response.json({ error: "not_allowed" }, { status: 403 });
+      const bill = views.paidBill(d, Number(q.get("id")), dayStart());
+      return bill ? Response.json({ bill }) : Response.json({ error: "no_bill" }, { status: 404 });
+    }
     case "menu":
       return Response.json(views.menu(d));
     default:

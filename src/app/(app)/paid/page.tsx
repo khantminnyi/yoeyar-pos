@@ -13,7 +13,7 @@ import { useFeedback } from "@/components/toast";
 import { act, useLive } from "@/lib/live";
 import { yangonTime } from "@/lib/lines";
 import { kyat, tableName } from "@/lib/my";
-import type { PaidTab, PayMethod } from "@/lib/views";
+import type { PaidBill, PaidTab, PayMethod } from "@/lib/views";
 import { reopenError } from "../tab/[id]/pay";
 
 type Data = { paid: PaidTab[]; methods: PayMethod[]; showTotals: boolean };
@@ -110,6 +110,8 @@ function PaidSheet({ p, methods, onClose }: { p: PaidTab; methods: PayMethod[]; 
   const { toast, confirm } = useFeedback();
   const [busy, setBusy] = useState(false);
   const name = tableName(p.label, p.kind);
+  // the list has no lines, they come when the bill is opened
+  const { data } = useLive<{ bill: PaidBill }>(`/api/view?v=paidbill&id=${p.tabId}`);
 
   async function change(m: PayMethod) {
     if (m.id === p.methodId || busy) return;
@@ -146,7 +148,7 @@ function PaidSheet({ p, methods, onClose }: { p: PaidTab; methods: PayMethod[]; 
 
   return (
     <Sheet title={`${name} · ${yangonTime(p.closedAt)}`} onClose={onClose} width={620}>
-      <BillLines lines={p.lines} />
+      {data ? <BillLines lines={data.bill.lines} /> : <p className="py-2 text-mut">...</p>}
       <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 border-t-2 border-ink pt-3">
         <span className="text-lg font-semibold">စုစုပေါင်း</span>
         <b className="num text-3xl break-all">{kyat(p.total)} ကျပ်</b>

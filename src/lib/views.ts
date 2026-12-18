@@ -403,46 +403,49 @@ export type PaidTab = {
   closedAt: number;
   closedBy: string | null;
   waiterName: string | null;
-  lines: Line[];
 };
 
+export type PaidBill = PaidTab & { lines: Line[] };
+
+// what was on a bill, without the cancelled ones. the days screen uses it too
+export function billLinesOf(d: DB, tabId: number): Line[] {
+  return (d.prepare(`${lineSelect} where l.tab_id = ? and l.status != 'cancelled' order by l.round, l.created_at`).all(tabId) as Row[]).map(toLine);
+}
+
+// tabs closed before paying was a thing have no total, so work it out.
+// empty tables closed by mistake took no money, they're just noise, unless something came off the bill
+const paidQuery = (one: boolean) => `select * from (
+  select b.id, t.label || coalesce(b.part, '') label, t.kind, b.pay_method, b.pay_method_id, b.closed_at, c.name closer, w.name waiter,
+    coalesce(b.total, (select sum(l.unit_price * (l.qty - coalesce((select sum(qty) from cancels where line_id = l.id and status = 'accepted'), 0)))
+      from lines l where l.tab_id = b.id and l.status != 'cancelled'), 0) total
+  from tabs b join tables t on t.id = b.table_id left join staff c on c.id = b.closed_by left join staff w on w.id = b.waiter_id
+  where b.status = 'closed' and b.closed_at >= ? ${one ? "and b.id = ?" : ""}
+) p where p.total > 0 or exists (
+  select 1 from lines l join cancels x on x.line_id = l.id
+  where l.tab_id = p.id and l.status != 'cancelled' and x.status = 'accepted' and x.why is not null
+) order by p.closed_at desc`;
+
+function toPaid(r: Row): PaidTab {
+  return {
+    tabId: r.id as number,
+    label: r.label as string,
+    kind: r.kind as "table" | "takeaway",
+    total: r.total as number,
+    method: (r.pay_method as string) ?? "",
+    methodId: (r.pay_method_id as number) ?? null,
+    closedAt: r.closed_at as number,
+    closedBy: (r.closer as string) ?? null,
+    waiterName: (r.waiter as string) ?? null,
+  };
+}
+
+// no lines here. the cashier's screen asks for this after every change in the shop, and a busy day is
+// hundreds of bills. paidBill has the lines for the one they open
 export function paidSince(d: DB, since: number): PaidTab[] {
-  const rows = d
-    .prepare(
-      `select b.id, t.label || coalesce(b.part, '') label, t.kind, b.total, b.pay_method, b.pay_method_id, b.closed_at, c.name closer, w.name waiter
-       from tabs b join tables t on t.id = b.table_id left join staff c on c.id = b.closed_by left join staff w on w.id = b.waiter_id
-       where b.status = 'closed' and b.closed_at >= ? order by b.closed_at desc`,
-    )
-    .all(since) as Row[];
-  // one query for all of them. per bill it was a query each, and the cashier's screen asks after every change
-  const byTab = new Map<number, Line[]>();
-  const all = d
-    .prepare(
-      `${lineSelect} join tabs b on b.id = l.tab_id
-       where b.status = 'closed' and b.closed_at >= ? and l.status != 'cancelled' order by l.round, l.created_at`,
-    )
-    .all(since) as Row[];
-  for (const r of all) {
-    const list = byTab.get(r.tab_id as number) ?? [];
-    list.push(toLine(r));
-    byTab.set(r.tab_id as number, list);
-  }
-  const paid = rows.map((r) => {
-    const lines = byTab.get(r.id as number) ?? [];
-    return {
-      tabId: r.id as number,
-      label: r.label as string,
-      kind: r.kind as "table" | "takeaway",
-      // tabs closed before paying was a thing have no total, work it out
-      total: (r.total as number) ?? lines.reduce((s, l) => s + l.unitPrice * l.qty, 0),
-      method: (r.pay_method as string) ?? "",
-      methodId: (r.pay_method_id as number) ?? null,
-      closedAt: r.closed_at as number,
-      closedBy: (r.closer as string) ?? null,
-      waiterName: (r.waiter as string) ?? null,
-      lines,
-    };
-  });
-  // empty tables closed by mistake took no money, they're just noise here
-  return paid.filter((p) => p.total > 0 || p.lines.some((l) => l.takenOff));
+  return (d.prepare(paidQuery(false)).all(since) as Row[]).map(toPaid);
+}
+
+export function paidBill(d: DB, tabId: number, since: number): PaidBill | null {
+  const r = d.prepare(paidQuery(true)).get(since, tabId) as Row | undefined;
+  return r ? { ...toPaid(r), lines: billLinesOf(d, tabId) } : null;
 }

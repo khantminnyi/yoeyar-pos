@@ -2,7 +2,7 @@ import type { DB } from "./db";
 import { billTotal, dayStart, logBill, ShopError, type BillEvent } from "./shop";
 import { tx } from "./db";
 import { kyat, tableName } from "./my";
-import type { Line } from "./views";
+import { billLinesOf, type Line } from "./views";
 
 export const DAY = 86400_000;
 const HOUR = 3600_000;
@@ -389,31 +389,7 @@ export function logTotals(log: LogEntry[]) {
 // the lines of one paid bill, loaded when someone opens it
 export function billLines(d: DB, tabId: number): Line[] | null {
   if (!d.prepare("select 1 from tabs where id = ? and status = 'closed' and total > 0").get(tabId)) return null;
-  const rows = d
-    .prepare(
-      `select l.*, s.name waiter_name,
-         l.qty - coalesce((select sum(qty) from cancels where line_id = l.id and status = 'accepted'), 0) live_qty
-       from lines l left join staff s on s.id = l.waiter_id where l.tab_id = ? and l.status != 'cancelled' order by l.round, l.created_at`,
-    )
-    .all(tabId) as Row[];
-  return rows.map((r) => ({
-    id: r.id as string,
-    round: r.round as number,
-    itemId: (r.item_id as number) ?? null,
-    name: r.name as string,
-    station: r.station as Line["station"],
-    qty: r.live_qty as number,
-    pendingCancel: 0,
-    cancelId: null,
-    unitPrice: r.unit_price as number,
-    options: JSON.parse(r.options as string),
-    note: (r.note as string) ?? null,
-    parcel: !!r.parcel,
-    status: r.status as Line["status"],
-    createdAt: r.created_at as number,
-    readyAt: (r.ready_at as number) ?? null,
-    waiterName: (r.waiter_name as string) ?? null,
-  }));
+  return billLinesOf(d, tabId);
 }
 
 export function dayDetail(d: DB, start: number, now = Date.now()) {

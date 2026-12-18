@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { openDb, type DB } from "./db";
 import { seed } from "./seed";
 import * as shop from "./shop";
-import { board } from "./views";
+import { board, paidBill, paidSince } from "./views";
 
 let d: DB;
 const waiter = 3;
@@ -527,6 +527,57 @@ describe("serving by mistake and taking off", () => {
     const tab = shop.openTable(d, 4, waiter);
     shop.sendRound(d, tab, waiter, [{ id: "q1", itemId: itemId("ပလာတာ"), qty: 1, optionIds: [] }]);
     expect(code(() => shop.takeOff(d, "q1", 1, null, 5))).toBe("bad_state");
+  });
+});
+
+describe("paid list", () => {
+  function served(table: number, id: string, qty = 1) {
+    const tab = shop.openTable(d, table, waiter);
+    shop.sendRound(d, tab, waiter, [{ id, itemId: itemId("ပလာတာ"), qty, optionIds: [] }]);
+    shop.markReady(d, id);
+    shop.markServed(d, id, waiter);
+    return tab;
+  }
+  const today = () => shop.dayStart();
+
+  it("lists today's bills without lines, and gives the lines for one", () => {
+    const a = served(1, "p1", 2);
+    pay(a);
+    const b = served(2, "p2");
+    pay(b);
+    const list = paidSince(d, today());
+    expect(list.map((p) => p.tabId).sort()).toEqual([a, b].sort());
+    expect(list[0]).not.toHaveProperty("lines");
+    const bill = paidBill(d, a, today());
+    expect(bill?.total).toBe(shop.billTotal(d, a));
+    expect(bill?.lines.map((l) => [l.id, l.qty])).toEqual([["p1", 2]]);
+  });
+
+  it("gives nothing for an open table, an empty one or one from before today", () => {
+    const open = served(1, "o1");
+    expect(paidBill(d, open, today())).toBeNull();
+    const empty = shop.openTable(d, 2, waiter);
+    shop.closeTab(d, empty, { methodId: null, expect: 0 }, waiter);
+    expect(paidBill(d, empty, today())).toBeNull();
+    const old = served(3, "y1");
+    pay(old, today() - 3600_000);
+    expect(paidBill(d, old, today())).toBeNull();
+    expect(paidSince(d, today())).toEqual([]);
+    expect(paidBill(d, 9999, today())).toBeNull();
+  });
+
+  it("keeps a bill that was all taken off, and works out the total for old bills that have none", () => {
+    const off = served(1, "f1");
+    shop.takeOff(d, "f1", 1, "spilled", 5);
+    pay(off);
+    expect(paidBill(d, off, today())?.lines[0]).toMatchObject({ qty: 0, takenOff: 1, offWhy: "spilled" });
+    const t = served(2, "n1", 3);
+    shop.takeOff(d, "n1", 1, "wrong dish", 5);
+    pay(t);
+    d.prepare("update tabs set total = null where id = ?").run(t);
+    const price = (d.prepare("select price from items where name = 'ပလာတာ'").get() as { price: number }).price;
+    expect(paidSince(d, today()).find((p) => p.tabId === t)?.total).toBe(price * 2);
+    expect(paidSince(d, today()).map((p) => p.tabId)).toContain(off);
   });
 });
 

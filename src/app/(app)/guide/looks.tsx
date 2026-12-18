@@ -487,3 +487,20 @@ export function CanClose() {
     </span>
   );
 }
+
+export function UnpaidAsk() {
+  return (
+    <span className="flex max-w-sm flex-col gap-4 rounded bg-white p-4 shadow-[var(--shadow-card)]">
+      <span className="flex items-center gap-3">
+        <Icon name="alert" size={26} className="shrink-0 text-alert" />
+        <span className="text-lg leading-[1.8] font-bold">
+          စားပွဲ <span className="num">2</span> လုံး ငွေမရှင်းရသေးဘူး
+        </span>
+      </span>
+      <span className="grid grid-cols-2 gap-3">
+        <span className="flex min-h-12 items-center justify-center rounded border border-line2 px-3 font-semibold whitespace-nowrap">မလုပ်တော့ဘူး</span>
+        <span className="flex min-h-12 items-center justify-center rounded bg-brand px-3 font-bold whitespace-nowrap text-white">ဆက်ပိတ်မယ်</span>
+      </span>
+    </span>
+  );
+}

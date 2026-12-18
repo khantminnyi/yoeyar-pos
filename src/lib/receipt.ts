@@ -2,7 +2,7 @@ import type { DB } from "./db";
 import type { Me } from "./auth";
 import { getSettings } from "./settings";
 import type { Settings } from "./settings-shape";
-import { paidSince, tab, type Line } from "./views";
+import { paidBill, tab, type Line } from "./views";
 
 export type Receipt = {
   tabId: number;
@@ -36,7 +36,7 @@ export function receiptFor(d: DB, tabId: number, who: Pick<Me, "role" | "canClos
     | undefined;
   if (!row || row.status !== "closed" || row.closed_at === null) return { error: "not_found" };
   if (!who.canClose) return { error: "not_allowed" };
-  const p = paidSince(d, row.closed_at).find((x) => x.tabId === tabId);
+  const p = paidBill(d, tabId, row.closed_at);
   if (!p) return { error: "not_found" };
   return {
     receipt: {
