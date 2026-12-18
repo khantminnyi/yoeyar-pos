@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: var(--font-my), "Noto Sans Myanmar", sans-serif;
+  --font-sans: var(--font-my), var(--font-latin), "Noto Sans Myanmar", sans-serif;
 
   --color-ink: #1d2621;
   --color-mut: #5c6761;
