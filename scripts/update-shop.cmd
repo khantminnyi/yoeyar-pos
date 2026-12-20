@@ -16,8 +16,9 @@ git pull --ff-only || goto failed
 call pnpm install --frozen-lockfile || goto failed
 call pnpm build || goto failed
 
+node scripts\open-shop.mjs --icon
 echo.
-echo Updated. Now start the server again: scripts\start-shop.cmd, or restart the laptop.
+echo Updated. Now open the shop again with the Yoe Yar icon on the desktop.
 pause
 exit /b 0
 

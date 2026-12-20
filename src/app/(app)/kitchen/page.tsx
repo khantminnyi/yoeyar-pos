@@ -192,7 +192,7 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
         else toast(text, { tag: "ready", icon: "cloche", action: { label: "မရသေး", run: () => undo(r.done) } });
       } catch (e) {
         setTicked((cur) => new Set([...cur].filter((id) => !ids.includes(id))));
-        toast(e instanceof ActError && e.code === "not_allowed" ? "ဒီကောင်တာက နှိပ်လို့ မရဘူး" : "မသွားဘူး။ ပြန်နှိပ်ပါ", { kind: "alert" });
+        toast(e instanceof ActError && e.code === "not_allowed" ? "ဒီကနေ နှိပ်လို့ မရဘူး" : "မသွားဘူး။ ပြန်နှိပ်ပါ", { kind: "alert" });
       } finally {
         ids.forEach((id) => sending.current.delete(id));
       }

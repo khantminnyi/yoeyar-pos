@@ -225,7 +225,7 @@ export function OfflineBar() {
   return (
     <span className="flex items-center justify-center gap-2 rounded bg-alert px-4 py-1.5 font-semibold text-white">
       <Icon name="wifiOff" size={18} />
-      လိုင်းပြတ်နေတယ်။ WiFi စစ်ပါ
+      လိုင်းပြတ်နေတယ်။ ဝိုင်ဖိုင် စစ်ပါ
     </span>
   );
 }

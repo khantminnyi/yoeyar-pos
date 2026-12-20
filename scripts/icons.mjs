@@ -21,7 +21,21 @@ const icons = [
   { file: "public/icon-512.png", size: 512, width: 0.78 },
   { file: "public/icon-maskable-512.png", size: 512, width: 0.6 },
   { file: "public/apple-touch-icon.png", size: 180, width: 0.74 },
+  // the desktop shortcut on the shop laptop
+  { file: "public/shop.ico", size: 256, width: 0.82 },
 ];
+
+// an .ico is a 22 byte header with the png behind it. 0 means 256 in there
+function ico(png) {
+  const h = Buffer.alloc(22);
+  h.writeUInt16LE(1, 2);
+  h.writeUInt16LE(1, 4);
+  h.writeUInt16LE(1, 10);
+  h.writeUInt16LE(32, 12);
+  h.writeUInt32LE(png.length, 14);
+  h.writeUInt32LE(22, 18);
+  return Buffer.concat([h, png]);
+}
 
 // google's copy has the real 700 weight. offline it falls back to an installed noto sans myanmar
 const html = `<!doctype html><meta charset="utf-8">
@@ -66,7 +80,8 @@ try {
       },
       { ...icon, brand },
     );
-    fs.writeFileSync(icon.file, Buffer.from(data.split(",")[1], "base64"));
+    const png = Buffer.from(data.split(",")[1], "base64");
+    fs.writeFileSync(icon.file, icon.file.endsWith(".ico") ? ico(png) : png);
     console.log(`${icon.file} ${icon.size}px`);
   }
 } finally {

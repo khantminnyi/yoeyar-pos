@@ -13,7 +13,7 @@ checklist for the laptop and the tablets. works on windows or linux, pick the bi
   pnpm install --frozen-lockfile
   pnpm build
   ```
-- [ ] start it once by hand (`scripts\start-shop.cmd` or `bash scripts/start-shop.sh`). first run makes `data/shop.db` and puts random staff pins in `data/first-pins.txt`. log in as owner, change every pin, delete that file
+- [ ] start it once by hand (`scripts\open-shop.cmd` on windows, `bash scripts/start-shop.sh` on linux). first run makes `data/shop.db` and puts random staff pins in `data/first-pins.txt`. log in as owner, change every pin, delete that file
 - [ ] router: give the laptop a fixed ip (dhcp reservation for its mac address). write the ip on the laptop with a marker. plug it into the router with a cable if you can
 - [ ] staff wifi and customer wifi are two different networks. anyone on the staff wifi can reach the login page and guess pins
 - [ ] usb backup copy: make a folder on the stick, then put it in `.env.local` and restart the server
@@ -22,6 +22,14 @@ checklist for the laptop and the tablets. works on windows or linux, pick the bi
   SHOP_BACKUP_DIR=/media/shop/USB/yoeyar-backups
   ```
   the owner screen says if it can't write there. on windows give the stick a fixed letter in disk management so it doesn't move
+
+### the desktop icon, windows
+
+`scripts\open-shop.cmd` puts a Yoe Yar icon on the desktop if there isn't one. clicking it starts the server if it's off and opens the browser logged in as the owner. delete the icon and it comes back next time the server starts.
+
+anyone who can use this laptop can click it and be the owner, so put a windows password on it or keep it behind the counter. if it logs in by itself after a power cut (below), where the laptop sits is the only lock. it only works in a browser on the laptop itself, tablets still need the pin.
+
+closing the small black server window closes the shop for every tablet.
 
 ### start on boot, windows
 
@@ -78,7 +86,7 @@ checklist for the laptop and the tablets. works on windows or linux, pick the bi
 
 stop the server first, the update script won't run while it's up.
 
-- windows: close the server window, run `scripts\update-shop.cmd`, then `scripts\start-shop.cmd` (or restart the laptop)
+- windows: close the server window, run `scripts\update-shop.cmd`, then click the desktop icon
 - linux: `sudo systemctl stop yoeyar`, `bash scripts/update-shop.sh`, `sudo systemctl start yoeyar`
 
 it does git pull, pnpm install, pnpm build. `data/` is never touched.

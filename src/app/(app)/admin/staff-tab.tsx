@@ -11,7 +11,7 @@ import type { Role } from "@/lib/auth";
 import { useBack, useDiscard } from "./guard";
 import { Banner, box, btn, digits, errorText, field, FieldError, focusField, onEnter, pick, primary, send, wrong } from "./shared";
 
-const noPins = "ဆိုင် WiFi နဲ့ ချိတ်ထားမှ PIN တွေ မြင်ရမယ်";
+const noPins = "ဆိုင် ဝိုင်ဖိုင်နဲ့ ချိတ်ထားမှ လျှို့ဝှက်နံပါတ်တွေ မြင်ရမယ်";
 
 export function StaffTab({ data }: { data: AdminView }) {
   const [editing, setEditing] = useState<{ start: EditStaff; current?: string } | null>(null);
@@ -96,7 +96,7 @@ function StaffSheet({
   async function leave() {
     const ok = await confirm({
       title: `${start.name} ကို ထွက်သွားပြီလို့ မှတ်မလား`,
-      body: "PIN နဲ့ ဝင်လို့ မရတော့ဘူး။ အရင်အော်ဒါတွေ ဒီအတိုင်းပဲ။ အလုပ်ပြန်ဝင်လာရင် ပြန်ထည့်လို့ရတယ်။",
+      body: "လျှို့ဝှက်နံပါတ်နဲ့ ဝင်လို့ မရတော့ဘူး။ အရင်အော်ဒါတွေ ဒီအတိုင်းပဲ။ အလုပ်ပြန်ဝင်လာရင် ပြန်ထည့်လို့ရတယ်။",
       ok: "မှတ်မယ်",
       danger: true,
       icon: "ban",
@@ -131,7 +131,7 @@ function StaffSheet({
           </div>
         </div>
         <label className="block" data-field="pin">
-          <span className="mb-1 block text-[14px] text-mut">{start.id ? "PIN အသစ် (မပြောင်းချင်ရင် အလွတ်ထားခဲ့)" : "PIN (ဂဏန်း 4 လုံး)"}</span>
+          <span className="mb-1 block text-[14px] text-mut">{start.id ? "လျှို့ဝှက်နံပါတ် အသစ် (မပြောင်းချင်ရင် အလွတ်ထားခဲ့)" : "လျှို့ဝှက်နံပါတ် (ဂဏန်း 4 လုံး)"}</span>
           <input
             value={pin}
             inputMode="numeric"
@@ -140,7 +140,7 @@ function StaffSheet({
             onKeyDown={(e) => onEnter(e, () => write(s, "သိမ်းပြီးပြီ"))}
             className={`${box} num w-40 tracking-[0.4em] ${err?.field === "pin" ? wrong : ""}`}
           />
-          {current && <span className="mt-1 block text-[14px] text-mut">အခု PIN <span className="num font-bold">{current}</span></span>}
+          {current && <span className="mt-1 block text-[14px] text-mut">အခု နံပါတ် <span className="num font-bold">{current}</span></span>}
           {start.id && !current && <span className="mt-1 block text-[14px] leading-[1.8] text-mut">{noPins}</span>}
           {err?.field === "pin" && <FieldError text={err.text} />}
         </label>
@@ -166,7 +166,7 @@ function StaffSheet({
         )}
         {start.id && !start.active && (
           <div className="border-t border-line pt-3">
-            <p className="mb-2 text-[14px] leading-[1.8] text-mut">အလုပ်ထွက်သွားပြီ၊ PIN နဲ့ ဝင်လို့ မရဘူး</p>
+            <p className="mb-2 text-[14px] leading-[1.8] text-mut">အလုပ်ထွက်သွားပြီ၊ လျှို့ဝှက်နံပါတ်နဲ့ ဝင်လို့ မရဘူး</p>
             <button disabled={busy} onClick={() => write({ ...s, active: true }, "ပြန်ထည့်ပြီးပြီ")} className={btn}>
               <Icon name="user" size={16} />
               ပြန်ဝင်လာပြီ

@@ -113,13 +113,35 @@ export async function logIn(staffId: number, pin: string, now = Date.now()): Pro
     return { error: "locked", secs: wait / 1000 };
   }
   tries.delete(key);
+  await remember(s);
+  return { me: { id: s.id, name: s.name, role: s.role, canClose: s.role === "owner" || !!s.can_close } };
+}
+
+async function remember(s: { id: number; pin: string }) {
   (await cookies()).set(COOKIE, `${s.id}.${cookieSig(s.id, s.pin)}`, {
     httpOnly: true,
     sameSite: "lax",
     path: "/",
     maxAge: 60 * 60 * 24 * 60,
   });
-  return { me: { id: s.id, name: s.name, role: s.role, canClose: s.role === "owner" || !!s.can_close } };
+}
+
+// the desktop icon (scripts/open-shop.mjs) leaves a key in data/ and opens the browser with it.
+// whoever can write that file is sitting at the laptop already. works once, for a minute
+export function takeOpenKey(key: string | null, file = path.join(process.cwd(), "data", "open-key"), now = Date.now()) {
+  if (!key || !fs.existsSync(file)) return false;
+  const saved = fs.readFileSync(file, "utf8").trim();
+  const fresh = saved.length >= 32 && now - fs.statSync(file).mtimeMs < 60_000;
+  // a wrong key leaves it alone, or anyone on the wifi could keep the icon from working
+  if (fresh && !sameSig(saved, key)) return false;
+  fs.rmSync(file);
+  return fresh;
+}
+
+export async function logInOwnerHere() {
+  const s = shopDb().prepare("select id, pin from staff where role = 'owner' and active = 1 order by id limit 1").get() as { id: number; pin: string } | undefined;
+  if (s) await remember(s);
+  return !!s;
 }
 
 export async function logOut() {

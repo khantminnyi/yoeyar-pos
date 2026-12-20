@@ -19,6 +19,7 @@ if not errorlevel 1 (
 )
 
 if not exist data mkdir data
+node scripts\open-shop.mjs --icon
 echo yoeyar server on port %PORT%. Keep this window open. Log: data\server.log
 
 :again

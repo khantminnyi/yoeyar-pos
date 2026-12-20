@@ -17,7 +17,7 @@ const errors: Record<string, string | ((extra: Record<string, unknown>) => strin
   backup_failed: "အရန်ဖိုင် သိမ်းမရလို့ ဘာမှ မဖျက်ထားဘူး",
   last_owner: "ဆိုင်ရှင် တစ်ယောက်တော့ ရှိရမယ်",
   self: "ကိုယ့်ကိုယ်ကို ထွက်သွားပြီလို့ မှတ်လို့ မရဘူး",
-  bad_pin: "PIN က ဂဏန်း 4 လုံး ဖြစ်ရမယ်",
+  bad_pin: "နံပါတ်က ဂဏန်း 4 လုံး ဖြစ်ရမယ်",
   bad_count: (x) => `စားပွဲ 1 ကနေ ${x.max} အထိပဲ`,
   table_busy: (x) => `စားပွဲ ${((x.labels as string[]) ?? []).join("၊ ")} မှာ အော်ဒါရှိနေလို့ ဖြုတ်လို့ မရဘူး`,
   last_method: "ငွေပေးနည်း တစ်ခုတော့ ထားရမယ်",

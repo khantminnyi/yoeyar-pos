@@ -21,17 +21,17 @@ export function PinPad({ staff }: { staff: { id: number; name: string; role: str
 
   const message =
     problem === "wrong_pin"
-      ? "PIN မှားနေတယ်"
+      ? "နံပါတ် မှားနေတယ်"
       : problem === "locked"
         ? secs > 0
           ? secs > 90
             ? `နောက် ${Math.ceil(secs / 60)} မိနစ်နေမှ ပြန်နှိပ်ပါ`
             : `နောက် ${secs} စက္ကန့်နေမှ ပြန်နှိပ်ပါ`
-          : "PIN ပြန်နှိပ်ပါ"
+          : "နံပါတ် ပြန်နှိပ်ပါ"
         : problem === "remote"
-          ? "ဆိုင် WiFi ချိတ်ပြီးမှ ဝင်ပါ"
+          ? "ဆိုင် ဝိုင်ဖိုင် ချိတ်ပြီးမှ ဝင်ပါ"
           : problem === "offline"
-            ? "လိုင်းပြတ်နေတယ်။ WiFi စစ်ပါ"
+            ? "လိုင်းပြတ်နေတယ်။ ဝိုင်ဖိုင် စစ်ပါ"
             : "";
 
   async function press(k: string) {
