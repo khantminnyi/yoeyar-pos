@@ -1,0 +1,66 @@
+@echo off
+rem sets up the shop laptop, needs nothing installed first. double click it on the usb stick.
+rem to update, run it again from a newer stick. orders, menu and staff in data\ stay as they are.
+setlocal
+title yoeyar setup
+set NODE=v26.15.1
+set "FROM=%~dp0"
+set "TO=C:\yoeyar-pos"
+if not "%YY_TO%"=="" set "TO=%YY_TO%"
+if "%PORT%"=="" set PORT=3000
+
+if "%FROM:~3%"=="" (
+  echo These files are loose on the stick. Put them in a folder on it, like yoeyar-usb, and run setup.cmd from there.
+  goto failed
+)
+if exist "%TO%\.git" (
+  echo %TO% is a git folder. Use scripts\update-shop.cmd in there instead.
+  goto failed
+)
+if exist "%TO%" if not exist "%TO%\.setup" (
+  echo There's already a folder called %TO% that isn't from this setup. Rename it and try again.
+  goto failed
+)
+
+:running
+netstat -ano | findstr /r /c:":%PORT% .*LISTENING" >nul
+if not errorlevel 1 (
+  echo The shop is open right now. Close the small black server window, then press a key here.
+  pause >nul
+  goto running
+)
+
+echo [1/5] copying to %TO%
+if not exist "%TO%" mkdir "%TO%" || goto failed
+echo made by setup.cmd> "%TO%\.setup"
+if /i "%FROM%"=="%TO%\" goto copied
+robocopy "%FROM%." "%TO%" /MIR /XD "%FROM%data" "%TO%\data" "%FROM%tools" "%TO%\tools" node_modules .next .git /XF .setup .usb .env* next-env.d.ts /R:2 /W:2 /NFL /NDL /NJH /NJS /NP >nul
+if errorlevel 8 goto failed
+:copied
+cd /d "%TO%" || goto failed
+
+echo [2/5] node
+if exist tools\node\node.exe goto hasnode
+if not exist tools mkdir tools
+if exist tools\node rmdir /s /q tools\node
+set "ZIP=%FROM%tools\node.zip"
+if not exist "%ZIP%" (
+  set "ZIP=%TO%\tools\node.zip"
+  curl -fL -o "%TO%\tools\node.zip" https://nodejs.org/dist/%NODE%/node-%NODE%-win-x64.zip || goto failed
+)
+"%SystemRoot%\System32\tar.exe" -xf "%ZIP%" -C tools || goto failed
+move /y tools\node-%NODE%-win-x64 tools\node >nul || goto failed
+:hasnode
+set "PATH=%TO%\tools\node;%PATH%"
+
+node scripts\setup.mjs "%FROM%."
+if errorlevel 1 goto failed
+echo.
+pause
+exit /b 0
+
+:failed
+echo.
+echo Setup stopped, the reason is above. Fix it and run this again, orders and menu are kept.
+pause
+exit /b 1

@@ -1,8 +1,30 @@
 # setting up the shop laptop
 
-checklist for the laptop and the tablets. works on windows or linux, pick the bits for the one the laptop has.
+## windows, the short way
 
-## laptop
+on this computer: `node scripts/make-usb.mjs`, then copy the `yoeyar-usb` folder it makes (next to the repo) to a usb stick.
+
+on the shop laptop: open the folder on the stick, double click `setup.cmd`, press Yes when windows asks. that's it. it needs no internet and nothing installed first. it
+
+- puts everything in `C:\yoeyar-pos`, with its own node
+- builds it and puts in the menu from `menu.txt`
+- lets the tablets through the firewall, stops the laptop sleeping, starts the server when windows starts
+- makes the desktop icon, opens the shop in the browser as the owner and shows the address for the tablets
+
+updating is the same: make the stick again, close the server window, run `setup.cmd` again. orders, menu and staff stay.
+
+staff logins start as easy ones (0000 owner, 1234 cashier, 1111 and 2222 waiters, 3333 food, 4444 tea). the owner sees and changes them in the admin screen. they're in this repo, so change the owner one before the shop can be opened from outside.
+
+still by hand: the router (below) and the tablets.
+
+## wifi
+
+- the tablets and the laptop go on the same router. it doesn't need internet, orders keep working when the line is down
+- laptop by cable if it reaches, wifi is fine too
+- use a password only staff know. customers get a different wifi (guest network on most routers), and guest wifi won't work for the tablets because it blocks them from reaching the laptop
+- in the router give the laptop a fixed ip (dhcp reservation), or the address can change one day and no tablet finds it
+
+## laptop, by hand (linux, or if setup.cmd won't do)
 
 - [ ] install node 22, git, then pnpm: `npm install -g pnpm@10`
   - linux: get node from nodesource or the distro, not nvm, or systemd can't find it
@@ -13,7 +35,7 @@ checklist for the laptop and the tablets. works on windows or linux, pick the bi
   pnpm install --frozen-lockfile
   pnpm build
   ```
-- [ ] start it once by hand (`scripts\open-shop.cmd` on windows, `bash scripts/start-shop.sh` on linux). first run makes `data/shop.db` and puts random staff pins in `data/first-pins.txt`. log in as owner, change every pin, delete that file
+- [ ] start it once by hand (`scripts\open-shop.cmd` on windows, `bash scripts/start-shop.sh` on linux). first run makes `data/shop.db` with the easy logins above
 - [ ] router: give the laptop a fixed ip (dhcp reservation for its mac address). write the ip on the laptop with a marker. plug it into the router with a cable if you can
 - [ ] staff wifi and customer wifi are two different networks. anyone on the staff wifi can reach the login page and guess pins
 - [ ] usb backup copy: make a folder on the stick, then put it in `.env.local` and restart the server

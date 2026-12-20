@@ -1,30 +1,36 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { takeOpenKey } from "./auth";
 
 const key = "k".repeat(43);
 let file: string;
 
 beforeEach(() => {
-  file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "yy-")), "open-key");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yy-"));
+  vi.spyOn(process, "cwd").mockReturnValue(dir);
+  fs.mkdirSync(path.join(dir, "data"));
+  file = path.join(dir, "data", "open-key");
   fs.writeFileSync(file, key);
 });
+afterEach(() => vi.restoreAllMocks());
 
 it("the desktop key opens once", () => {
-  expect(takeOpenKey(key, file)).toBe(true);
-  expect(takeOpenKey(key, file)).toBe(false);
+  expect(takeOpenKey(key)).toBe(true);
+  expect(takeOpenKey(key)).toBe(false);
 });
 
 it("a wrong guess doesn't use up the key", () => {
-  expect(takeOpenKey("nope", file)).toBe(false);
-  expect(takeOpenKey(key, file)).toBe(true);
+  expect(takeOpenKey("nope")).toBe(false);
+  expect(takeOpenKey(key)).toBe(true);
 });
 
 it("an old key or an empty one is no good", () => {
-  expect(takeOpenKey(key, file, Date.now() + 61_000)).toBe(false);
+  const old = Date.now() / 1000 - 61;
+  fs.utimesSync(file, old, old);
+  expect(takeOpenKey(key)).toBe(false);
   fs.writeFileSync(file, "");
-  expect(takeOpenKey("", file)).toBe(false);
-  expect(takeOpenKey(null, file)).toBe(false);
+  expect(takeOpenKey("")).toBe(false);
+  expect(takeOpenKey(null)).toBe(false);
 });

@@ -15,7 +15,7 @@ pnpm install
 pnpm dev
 ```
 
-open http://localhost:3000. first run makes `data/shop.db` with a sample menu, 20 tables and some demo staff. in dev the pins are easy ones from `src/lib/seed.ts`. in production they are random, printed once in the server console and saved in `data/first-pins.txt`. change them in the owner screen, then delete that file.
+open http://localhost:3000. first run makes `data/shop.db` with a sample menu, 20 tables and some demo staff. the first pins are the easy ones in `src/lib/seed.ts`, change them in the owner screen.
 
 on the shop laptop use `pnpm build` then `pnpm start`, and point the tablets at the laptop's ip address. use the number, not a name, or staff logins get refused.
 

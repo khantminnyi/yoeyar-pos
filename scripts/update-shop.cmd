@@ -3,6 +3,8 @@ rem gets the latest code and builds it. the server has to be closed first.
 rem data\ is never touched.
 setlocal
 cd /d "%~dp0.."
+rem setup.cmd puts its own node here
+if exist tools\node\node.exe set "PATH=%CD%\tools\node;%PATH%"
 if "%PORT%"=="" set PORT=3000
 
 node -e "require('net').connect(%PORT%,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"

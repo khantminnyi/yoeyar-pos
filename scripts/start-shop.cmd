@@ -3,6 +3,8 @@ rem runs the shop server and starts it again 5 seconds after it stops.
 rem port 3000, or set PORT first for another one
 setlocal
 cd /d "%~dp0.."
+rem setup.cmd puts its own node here
+if exist tools\node\node.exe set "PATH=%CD%\tools\node;%PATH%"
 if "%PORT%"=="" set PORT=3000
 title yoeyar server, port %PORT%
 
@@ -21,6 +23,7 @@ if not errorlevel 1 (
 if not exist data mkdir data
 node scripts\open-shop.mjs --icon
 echo yoeyar server on port %PORT%. Keep this window open. Log: data\server.log
+node scripts\address.mjs
 
 :again
 rem keep one old log so it doesn't grow forever

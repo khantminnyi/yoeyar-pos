@@ -2,6 +2,8 @@
 rem the desktop icon points here. starts the server if needed and opens the browser as the owner
 setlocal
 cd /d "%~dp0.."
+rem setup.cmd puts its own node here
+if exist tools\node\node.exe set "PATH=%CD%\tools\node;%PATH%"
 title yoeyar
 
 where node >nul 2>nul

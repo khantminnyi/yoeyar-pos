@@ -47,3 +47,6 @@ next-env.d.ts
 *.db-*
 
 .codex/
+
+# node and packages that setup.cmd unpacks
+/tools/

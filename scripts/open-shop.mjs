@@ -73,6 +73,9 @@ try {
 }
 process.on("exit", () => fs.rmSync(lock, { force: true }));
 
+// a file and not a variable, so a first run that dies halfway still gets the real menu next time
+const menuPending = path.join(data, "menu-pending");
+if (!fs.existsSync(path.join(data, "shop.db"))) fs.writeFileSync(menuPending, "");
 if (await portOpen()) {
   if (!(await ours())) stop(`something else is using port ${port}, or the server is an old version. close it and try again`);
 } else {
@@ -82,6 +85,17 @@ if (await portOpen()) {
   while (!(await ours())) {
     if (Date.now() > until) stop("the server didn't start in a minute, look in data\\server.log");
     await sleep(500);
+  }
+}
+
+if (fs.existsSync(menuPending)) {
+  // the first page load fills the database with sample food, then the real menu replaces it
+  await fetch(`http://127.0.0.1:${port}/login`);
+  try {
+    execFileSync(process.execPath, ["scripts/menu.mjs", "menu.txt"], { cwd: root, stdio: "inherit" });
+    fs.rmSync(menuPending);
+  } catch {
+    console.log("the real menu didn't go in, the reason is above. what's there now can be changed in the owner screen");
   }
 }
 
