@@ -15,7 +15,6 @@ export type BoardTable = {
   served: number;
   oldestWaitingAt: number | null;
   note: string | null;
-  billAskedAt: number | null;
   // what they owe so far
   total: number;
 };
@@ -50,7 +49,6 @@ export type TabView = {
   part: string | null;
   kind: "table" | "takeaway";
   note: string | null;
-  billAskedAt: number | null;
   openedAt: number;
   waiterName: string | null;
   lines: Line[];
@@ -161,7 +159,7 @@ function toLine(r: Row): Line {
 export function board(d: DB): BoardTable[] {
   const rows = d
     .prepare(
-      `select t.id, t.label, t.kind, b.id tab_id, b.part, b.waiter_id, s.name waiter_name, b.opened_at, b.note, b.bill_asked_at,
+      `select t.id, t.label, t.kind, b.id tab_id, b.part, b.waiter_id, s.name waiter_name, b.opened_at, b.note,
         (select coalesce(sum(l.unit_price * (l.qty - coalesce((select sum(qty) from cancels where line_id = l.id and status = 'accepted'), 0))), 0)
          from lines l where l.tab_id = b.id and l.status != 'cancelled') total,
         (select count(*) from lines where tab_id = b.id and status = 'queued') waiting,
@@ -189,7 +187,6 @@ export function board(d: DB): BoardTable[] {
     served: (r.served as number) ?? 0,
     oldestWaitingAt: (r.oldest as number) ?? null,
     note: (r.note as string) ?? null,
-    billAskedAt: (r.bill_asked_at as number) ?? null,
     total: (r.total as number) ?? 0,
   }));
 }
@@ -197,7 +194,7 @@ export function board(d: DB): BoardTable[] {
 export function tab(d: DB, tabId: number): TabView | null {
   const t = d
     .prepare(
-      `select b.id, b.table_id, b.note, b.opened_at, b.bill_asked_at, b.status, b.part, t.label, t.kind, s.name waiter_name
+      `select b.id, b.table_id, b.note, b.opened_at, b.status, b.part, t.label, t.kind, s.name waiter_name
        from tabs b join tables t on t.id = b.table_id left join staff s on s.id = b.waiter_id where b.id = ?`,
     )
     .get(tabId) as Row | undefined;
@@ -210,7 +207,6 @@ export function tab(d: DB, tabId: number): TabView | null {
     part: (t.part as string) ?? null,
     kind: t.kind as "table" | "takeaway",
     note: (t.note as string) ?? null,
-    billAskedAt: (t.bill_asked_at as number) ?? null,
     openedAt: t.opened_at as number,
     waiterName: (t.waiter_name as string) ?? null,
     lines,

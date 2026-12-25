@@ -2,34 +2,20 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Icon, type IconName } from "@/components/icons";
 import { useMe } from "@/components/me";
 import { Offline } from "@/components/offline";
 import { LogoutButton, ReadyColumn } from "@/components/ready-column";
 import { Sheet } from "@/components/sheet";
 import { useFeedback } from "@/components/toast";
-import { chime } from "@/lib/chime";
 import { act, isOffline, useClient, useLive, useNow } from "@/lib/live";
 import { clock, dayStart, kyat, LATE, minutes, waited } from "@/lib/my";
 import type { BoardTable, Decision, ReadyLine } from "@/lib/views";
 
-// bills this tablet already chimed for. outside react so going to a tab and back doesn't replay them, empty after a reload
-const told: { bills: Set<number> | null } = { bills: null };
-
 type View = "all" | "mine";
 
 type Board = { tables: BoardTable[]; ready: ReadyLine[]; decided: Decision[] };
-
-function useBillChime(on: boolean, billKey: string) {
-  useEffect(() => {
-    if (!on) return;
-    const ids = new Set(billKey ? billKey.split(",").map(Number) : []);
-    const fresh = told.bills ? [...ids].some((id) => !told.bills!.has(id)) : false;
-    told.bills = ids;
-    if (fresh) chime("new");
-  }, [on, billKey]);
-}
 
 export default function Tables() {
   const { data, online } = useLive<Board>("/api/view?v=board");
@@ -49,13 +35,6 @@ export default function Tables() {
     localStorage.setItem(viewKey, v);
     setPicked(v);
   }
-
-  const bills = me.canClose
-    ? (data?.tables ?? []).filter((t) => t.tabId && t.billAskedAt).sort((x, y) => x.billAskedAt! - y.billAskedAt!)
-    : [];
-  const billKey = bills.map((t) => t.tabId).join(",");
-
-  useBillChime(data !== null && me.canClose, billKey);
 
   // a split table comes back as one row per part, the tile shows them together
   const groups: BoardTable[][] = [];
@@ -102,6 +81,7 @@ export default function Tables() {
     links.push({ href: "/kitchen?s=drink", label: "လက်ဖက်ရည် ကောင်တာ", icon: "pot" });
     links.push({ href: "/days", label: "ငွေစာရင်း", icon: "cash" });
   }
+  if (me.role === "owner") links.push({ href: "/history", label: "အော်ဒါ မှတ်တမ်း", icon: "list" });
   if (me.role === "owner") links.push({ href: "/admin", label: "မီနူး၊ ဝန်ထမ်း", icon: "menu" });
   links.push({ href: "/guide", label: "သုံးနည်း", icon: "help" });
   // a waiter has one or two, those fit on the row
@@ -159,29 +139,6 @@ export default function Tables() {
           </Sheet>
         )}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {bills.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 px-4 pt-4">
-              <span className="flex items-center gap-1.5 text-[15px] font-bold whitespace-nowrap">
-                <Icon name="receipt" size={18} />
-                ငွေရှင်းဖို့ စောင့်နေတယ်
-              </span>
-              {bills.map((t) => (
-                <Link
-                  key={t.tabId}
-                  href={`/tab/${t.tabId}?pay=1`}
-                  className="flex min-h-12 items-center gap-2 rounded bg-ink px-3 text-white transition-transform active:scale-[0.98]"
-                >
-                  <span className="num digits flex min-h-9 min-w-8 items-center justify-center rounded bg-table px-1.5 text-lg leading-none font-bold text-ink">
-                    {t.kind === "takeaway" ? <Icon name="bag" size={18} /> : null}
-                    {t.label}
-                    {t.part}
-                  </span>
-                  <span className="num text-[15px] font-semibold whitespace-nowrap">{waited(t.billAskedAt!, now)}</span>
-                  <span className="num text-[15px] font-bold whitespace-nowrap">{kyat(t.total)}</span>
-                </Link>
-              ))}
-            </div>
-          )}
           {isWaiter && (
             <div className="flex flex-wrap items-center gap-2 px-4 pt-4">
               <div className="flex rounded border border-line2 bg-white p-0.5">
@@ -230,20 +187,10 @@ function stateOf(t: BoardTable, now: number) {
 const fromYesterday = (t: BoardTable, now: number) => t.openedAt !== null && t.openedAt < dayStart(now);
 
 // every pill is short enough for the narrowest tile (150px less padding), and a long one shrinks instead of spilling out
-function Pills({ t, now, dark = false }: { t: BoardTable; now: number; dark?: boolean }) {
+function Pills({ t, now }: { t: BoardTable; now: number }) {
   const { late, lateMins } = stateOf(t, now);
   return (
     <span className="flex min-w-0 flex-wrap gap-1.5">
-      {t.billAskedAt !== null && (
-        <Pill cls={dark ? "border border-white bg-white text-ink" : "bg-ink text-white"} icon="receipt">
-          ငွေရှင်းမယ်
-        </Pill>
-      )}
-      {t.billAskedAt !== null && (
-        <Pill cls={dark ? "border border-white/60 text-white" : "border border-ink text-ink"} icon="clock">
-          <span className="num">{waited(t.billAskedAt, now)}</span>
-        </Pill>
-      )}
       {late && (
         <Pill cls="bg-late text-white" icon="clock">
           <span className="num">{waited(now - lateMins * 60_000, now)}</span>
@@ -260,13 +207,12 @@ function Pills({ t, now, dark = false }: { t: BoardTable; now: number; dark?: bo
         </Pill>
       )}
       {t.waiting + t.ready === 0 &&
-        t.billAskedAt === null &&
         (t.served > 0 ? (
-          <Pill cls={dark ? "text-white/80" : "text-mut"} icon="checkCircle">
+          <Pill cls="text-mut" icon="checkCircle">
             ပေးပြီး
           </Pill>
         ) : (
-          <Pill cls={dark ? "text-white/80" : "text-mut"} icon="plus">
+          <Pill cls="text-mut" icon="plus">
             မမှာရသေး
           </Pill>
         ))}
@@ -274,9 +220,9 @@ function Pills({ t, now, dark = false }: { t: BoardTable; now: number; dark?: bo
   );
 }
 
-function YesterdayPill({ dark }: { dark: boolean }) {
+function YesterdayPill() {
   return (
-    <Pill cls={dark ? "border border-white text-white" : "border border-ink text-ink"} icon="calendar">
+    <Pill cls="border border-ink text-ink" icon="calendar">
       မနေ့က ဖွင့်တာ
     </Pill>
   );
@@ -303,15 +249,14 @@ function Tile({ t, now, busy, onOpen }: { t: BoardTable; now: number; busy: bool
   }
 
   const { late } = stateOf(t, now);
-  const asked = t.billAskedAt !== null;
   const old = fromYesterday(t, now);
   const mine = t.waiterId === me.id;
-  const look = asked ? "bg-ink text-white" : takeaway ? "border-[3px] border-ink bg-white" : "bg-white shadow-[var(--shadow-card)]";
+  const look = takeaway ? "border-[3px] border-ink bg-white" : "bg-white shadow-[var(--shadow-card)]";
   return (
     <button
       onClick={onOpen}
       className={`anim-in flex min-h-[136px] min-w-0 flex-col gap-1.5 rounded p-3 text-left transition-transform active:scale-[0.98] ${look} ${
-        late ? "ring-2 ring-late" : mine && !asked ? "ring-2 ring-table" : ""
+        late ? "ring-2 ring-late" : mine ? "ring-2 ring-table" : ""
       }`}
     >
       <span className="flex w-full items-start justify-between gap-2">
@@ -326,15 +271,15 @@ function Tile({ t, now, busy, onOpen }: { t: BoardTable; now: number; busy: bool
             {t.part}
           </span>
         )}
-        <span className={`min-w-0 truncate pt-1 text-[15px] ${mine ? "font-bold" : asked ? "text-white/80" : "text-mut"}`}>
+        <span className={`min-w-0 truncate pt-1 text-[15px] ${mine ? "font-bold" : "text-mut"}`}>
           {mine ? "ကိုယ့်ဟာ" : t.waiterName}
         </span>
       </span>
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
         {old ? (
-          <YesterdayPill dark={asked} />
+          <YesterdayPill />
         ) : (
-          <span className={`num flex items-center gap-1 text-[15px] font-semibold whitespace-nowrap ${late ? "text-late" : asked ? "text-white/80" : "text-mut"}`}>
+          <span className={`num flex items-center gap-1 text-[15px] font-semibold whitespace-nowrap ${late ? "text-late" : "text-mut"}`}>
             <Icon name="clock" size={16} />
             {clock(t.openedAt!, now)}
           </span>
@@ -342,7 +287,7 @@ function Tile({ t, now, busy, onOpen }: { t: BoardTable; now: number; busy: bool
         {me.canClose && t.total > 0 && <span className="num text-[15px] font-bold whitespace-nowrap">{kyat(t.total)}</span>}
       </span>
       <span className="mt-auto">
-        <Pills t={t} now={now} dark={asked} />
+        <Pills t={t} now={now} />
       </span>
     </button>
   );
@@ -359,13 +304,12 @@ function SplitTile({ parts, now, onOpen }: { parts: BoardTable[]; now: number; o
       </span>
       <div className="mt-1 flex flex-col gap-1.5">
         {parts.map((p) => {
-          const asked = p.billAskedAt !== null;
           return (
             <button
               key={p.tabId}
               onClick={() => onOpen(p)}
               className={`flex min-h-12 min-w-0 flex-col items-start gap-1 rounded px-2 py-1.5 text-left transition-transform active:scale-[0.98] ${
-                asked ? "bg-ink text-white" : p.waiterId === me.id ? "bg-[#fff6cf]" : "bg-canvas"
+                p.waiterId === me.id ? "bg-[#fff6cf]" : "bg-canvas"
               }`}
             >
               <span className="flex w-full min-w-0 items-center gap-2">
@@ -375,8 +319,8 @@ function SplitTile({ parts, now, onOpen }: { parts: BoardTable[]; now: number; o
                 </span>
                 {me.canClose && p.total > 0 && <span className="num text-[15px] font-bold whitespace-nowrap">{kyat(p.total)}</span>}
               </span>
-              {fromYesterday(p, now) && <YesterdayPill dark={asked} />}
-              <Pills t={p} now={now} dark={asked} />
+              {fromYesterday(p, now) && <YesterdayPill />}
+              <Pills t={p} now={now} />
             </button>
           );
         })}

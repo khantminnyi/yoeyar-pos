@@ -5,6 +5,8 @@ export type Settings = {
   thanks: string;
   paperMm: 58 | 80;
   payNote: string;
+  // cash at the till: tap each note handed over and the change is worked out
+  cashNotes: boolean;
 };
 
 // kept apart from settings.ts so the browser can use it without pulling in the database

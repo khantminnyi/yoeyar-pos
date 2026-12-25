@@ -9,6 +9,7 @@ const defaults: Settings = {
   thanks: "ကျေးဇူးတင်ပါတယ်",
   paperMm: 80,
   payNote: "",
+  cashNotes: true,
 };
 
 export function getSettings(d: DB): Settings {
@@ -22,6 +23,7 @@ export function getSettings(d: DB): Settings {
     thanks: text("thanks"),
     paperMm: stored.get("paperMm") === "58" ? 58 : 80,
     payNote: text("payNote"),
+    cashNotes: stored.get("cashNotes") !== "0",
   };
 }
 
@@ -33,6 +35,9 @@ export function saveSettings(d: DB, patch: unknown) {
     if (k === "paperMm") {
       if (v !== 58 && v !== 80) throw new ShopError("bad_paper", "paper is 58 or 80");
       todo.push([k, String(v)]);
+    } else if (k === "cashNotes") {
+      if (typeof v !== "boolean") throw new ShopError("bad_setting", k);
+      todo.push([k, v ? "1" : "0"]);
     } else if (k in textLimits) {
       if (typeof v !== "string") throw new ShopError("bad_setting", k);
       const t = v.trim();

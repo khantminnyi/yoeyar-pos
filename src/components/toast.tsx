@@ -90,6 +90,13 @@ export function Feedback({ children }: { children: React.ReactNode }) {
                 {t.action.label}
               </button>
             )}
+            <button
+              onClick={() => setToasts((all) => all.filter((x) => x.id !== t.id))}
+              aria-label="ပိတ်မယ်"
+              className="-my-1 -mr-3 flex h-12 w-12 shrink-0 items-center justify-center rounded text-white/80"
+            >
+              <Icon name="x" size={22} />
+            </button>
           </div>
         ))}
       </div>

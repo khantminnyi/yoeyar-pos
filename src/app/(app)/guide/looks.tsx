@@ -149,12 +149,6 @@ export const Serve = () => (
   </Btn>
 );
 
-export const AskBill = () => (
-  <Btn cls="flex min-h-12 items-center justify-center gap-2 rounded border-2 border-ink px-5 font-bold whitespace-nowrap" icon="receipt">
-    ဘီလ်တောင်းတယ်
-  </Btn>
-);
-
 export function Stepper() {
   const cell = "flex min-h-12 w-12 items-center justify-center";
   return (
@@ -341,18 +335,11 @@ export function SoldOutRow({ have, out }: { have: string; out: string }) {
   );
 }
 
-export function BillWaiting() {
+export function TotalLine() {
   return (
-    <span className="flex flex-wrap items-center gap-2">
-      <span className="flex items-center gap-1.5 text-[15px] font-bold whitespace-nowrap">
-        <Icon name="receipt" size={18} />
-        ငွေရှင်းဖို့ စောင့်နေတယ်
-      </span>
-      <span className="flex min-h-12 items-center gap-2 rounded bg-ink px-3 text-white">
-        <span className="num digits flex min-h-9 min-w-8 items-center justify-center rounded bg-table px-1.5 text-lg leading-none font-bold text-ink">4</span>
-        <span className="num text-[15px] font-semibold whitespace-nowrap">3 မိနစ်</span>
-        <span className="num text-[15px] font-bold whitespace-nowrap">8,500</span>
-      </span>
+    <span className="flex min-w-64 items-baseline justify-between gap-4 rounded border border-line bg-white px-4 py-2">
+      <span className="text-mut">စုစုပေါင်း</span>
+      <b className="num text-xl whitespace-nowrap">8,500 ကျပ်</b>
     </span>
   );
 }
@@ -382,8 +369,12 @@ export function CashGiven() {
   return (
     <span className="flex flex-col gap-2 rounded border border-line bg-canvas p-3">
       <span className="flex flex-wrap gap-2">
-        <span className={`${n} border-line2 bg-white`}>အကွက်တိ</span>
-        <span className={`${n} border-ink bg-ink text-white`}>10,000</span>
+        <span className={`${n} border-line2 bg-white`}>500</span>
+        <span className={`${n} relative border-ink bg-ink text-white`}>
+          5,000
+          <span className="absolute -top-2.5 -right-2 rounded-full border-2 border-ink bg-white px-2 text-[15px] leading-[1.8] text-ink">×2</span>
+        </span>
+        <span className={`${n} border-line2 bg-white`}>10,000</span>
       </span>
       <span className="flex flex-wrap items-baseline justify-between gap-x-3 rounded bg-white px-4 py-2">
         <span className="text-lg font-semibold">ပြန်အမ်းရမယ်</span>

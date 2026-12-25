@@ -16,7 +16,8 @@ import { CancelRow } from "./cancel-row";
 import { NowProvider } from "./now";
 import { PileCard, usePiles } from "./piles";
 import { Recent } from "./recent";
-import type { Kitchen, Mark } from "./shared";
+import type { Line } from "@/lib/views";
+import type { Kitchen, Mark, Where } from "./shared";
 import { SoldOut } from "./sold-out";
 import { SoundBar } from "./sound-bar";
 import { Ticket } from "./ticket";
@@ -35,6 +36,8 @@ export default function KitchenPage() {
     </Suspense>
   );
 }
+
+type Taken = { base: number; n: number; busy: number };
 
 const lineIds = (k: Kitchen) => new Set(k.tickets.flatMap((t) => t.lines.map((l) => l.id)));
 
@@ -64,6 +67,9 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
   // lines tapped as ready. they stay ticked until the server's fresh list drops them,
   // otherwise a slow refresh makes them blink back for a moment
   const [ticked, setTicked] = useState<Set<string>>(new Set());
+  // single portions tapped off a line: how many there were at the first tap and how many went since.
+  // the server takes them off one by one, until it catches up the screen shows what's left
+  const [taken, setTaken] = useState<Map<string, Taken>>(new Map());
   // lines the cook put back themselves, so they don't count as new orders
   const [putBack, setPutBack] = useState<Set<string>>(new Set());
   const [known, setKnown] = useState<{ lines: Set<string>; cancels: Set<number> } | null>(null);
@@ -77,6 +83,9 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
       const lines = lineIds(data);
       const cancels = new Set(data.cancels.map((c) => c.id));
       if ([...ticked].some((id) => !lines.has(id))) setTicked(new Set([...ticked].filter((id) => lines.has(id))));
+      const qty = new Map(data.tickets.flatMap((t) => t.lines.map((l) => [l.id, l.qty] as const)));
+      const settled = [...taken].filter(([id, e]) => !qty.has(id) || (!e.busy && qty.get(id)! <= e.base - e.n));
+      if (settled.length) setTaken((cur) => new Map([...cur].filter(([id]) => !settled.some(([s]) => s === id))));
       if (known) {
         const added = [...lines].filter((id) => !known.lines.has(id) && !putBack.has(id));
         const removed = [...known.lines].filter((id) => !lines.has(id));
@@ -94,7 +103,10 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
 
   const dataRef = useRef(data);
   const tickedRef = useRef(ticked);
+  const takenRef = useRef(taken);
   const sending = useRef(new Set<string>());
+  // taps on one line go to the server in order, two at once would both see the same three left
+  const inflight = useRef(new Map<string, Promise<unknown>>());
   const shiftedAt = useRef(0);
   const waitingSince = useRef(0);
   const nudgedAt = useRef(0);
@@ -103,6 +115,7 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
   useEffect(() => {
     dataRef.current = data;
     tickedRef.current = ticked;
+    takenRef.current = taken;
   });
   useEffect(() => {
     shiftedAt.current = Date.now();
@@ -160,7 +173,18 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
   const undo = useCallback(
     async (ids: string[]) => {
       setPutBack((cur) => new Set([...cur, ...ids]));
-      const res = await Promise.allSettled(ids.map((id) => act({ type: "unready", lineId: id })));
+      const res = await Promise.allSettled(ids.map((id) => act<{ lineId: string }>({ type: "unready", lineId: id })));
+      // a single portion went back onto the line it came from, which has one more to make again
+      const merged = res.flatMap((r, i) => (r.status === "fulfilled" && r.value.lineId !== ids[i] ? [r.value.lineId] : []));
+      if (merged.length)
+        setTaken((cur) => {
+          const next = new Map(cur);
+          for (const id of merged) {
+            const e = next.get(id);
+            if (e) next.set(id, { ...e, n: Math.max(0, e.n - 1) });
+          }
+          return next;
+        });
       setTicked((cur) => new Set([...cur].filter((id) => !ids.includes(id))));
       const refused = ids.filter((_, i) => {
         const r = res[i];
@@ -178,11 +202,54 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
     [toast, stillWaiting],
   );
 
+  const takeOne = useCallback(
+    (l: Line & Where, text: string) => {
+      const e = takenRef.current.get(l.id);
+      const left = e ? Math.min(l.qty, e.base - e.n) : l.qty;
+      if (left <= 0 || tickedRef.current.has(l.id)) return;
+      const change = (fn: (cur: Taken) => Taken | null) => {
+        const cur = takenRef.current.get(l.id);
+        if (!cur) return;
+        const next = new Map(takenRef.current);
+        const out = fn(cur);
+        if (out) next.set(l.id, out);
+        else next.delete(l.id);
+        setTaken((takenRef.current = next));
+      };
+      setTaken((takenRef.current = new Map(takenRef.current).set(l.id, { base: e?.base ?? l.qty, n: (e?.n ?? 0) + 1, busy: (e?.busy ?? 0) + 1 })));
+      const back = () => change((cur) => ({ ...cur, n: Math.max(0, cur.n - 1) }));
+      const run = (inflight.current.get(l.id) ?? Promise.resolve())
+        .then(() => act<{ done: string[] }>({ type: "ready", lineId: l.id }))
+        .then(
+          (r) => {
+            if (r.done[0] === l.id) setTicked((cur) => new Set([...cur, l.id]));
+            toast(text, { tag: "ready", icon: "cloche", action: { label: "မရသေး", run: () => undo(r.done) } });
+          },
+          (err) => {
+            back();
+            if (err instanceof ActError && err.code === "bad_state") toast("တခြားသူ နှိပ်ပြီးသားပါ", { kind: "info", sound: null });
+            else toast(err instanceof ActError && err.code === "not_allowed" ? "ဒီကနေ နှိပ်လို့ မရဘူး" : "မသွားဘူး။ ပြန်နှိပ်ပါ", { kind: "alert" });
+          },
+        )
+        .finally(() => {
+          if (inflight.current.get(l.id) === run) inflight.current.delete(l.id);
+          // the fresh list may have come before this answer did, then nothing else would tidy up
+          const now = dataRef.current?.tickets.flatMap((t) => t.lines).find((x) => x.id === l.id);
+          change((cur) => (cur.busy <= 1 && (!now || now.qty <= cur.base - cur.n) ? null : { ...cur, busy: cur.busy - 1 }));
+        });
+      inflight.current.set(l.id, run);
+    },
+    [toast, undo],
+  );
+
   const mark = useCallback<Mark>(
-    async (lines, text) => {
+    async (lines, text, one) => {
       if (!canAct || Date.now() - shiftedAt.current < SETTLE_MS) return;
+      if (one) return takeOne(lines[0], text);
       const ids = lines.map((l) => l.id).filter((id) => !tickedRef.current.has(id) && !sending.current.has(id));
       if (!ids.length) return;
+      // single taps still on their way go first, or they'd find the line already done
+      await Promise.all(ids.map((id) => inflight.current.get(id)));
       ids.forEach((id) => sending.current.add(id));
       setTicked((cur) => new Set([...cur, ...ids]));
       try {
@@ -197,15 +264,24 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
         ids.forEach((id) => sending.current.delete(id));
       }
     },
-    [canAct, toast, undo],
+    [canAct, toast, undo, takeOne],
   );
 
   const tickets = data?.tickets ?? [];
   const piles = usePiles(tickets);
   const pilesTitle = station === "food" ? "လုပ်ရမယ့် စာရင်း" : "ဖျော်ရမယ့် စာရင်း";
-  const waiting = tickets.reduce((s, t) => s + t.lines.filter((l) => !ticked.has(l.id)).reduce((x, l) => x + l.qty, 0), 0);
+  const left = (l: Line) => {
+    if (ticked.has(l.id)) return 0;
+    const e = taken.get(l.id);
+    return e ? Math.max(0, Math.min(l.qty, e.base - e.n)) : l.qty;
+  };
+  const waiting = tickets.reduce((s, t) => s + t.lines.reduce((x, l) => x + left(l), 0), 0);
   const head = "flex min-h-12 shrink-0 items-center gap-1.5 rounded border border-line2 bg-white px-3.5 font-semibold whitespace-nowrap";
-  const tickedIn = (lines: { id: string }[]) => lines.filter((l) => ticked.has(l.id)).map((l) => l.id).join(",");
+  const tickedIn = (lines: Line[]) =>
+    lines
+      .filter((l) => ticked.has(l.id) || taken.has(l.id))
+      .map((l) => `${l.id}=${left(l)}`)
+      .join(",");
   const isFresh = (lines: { id: string }[]) => lines.some((l) => fresh.has(l.id));
 
   return (

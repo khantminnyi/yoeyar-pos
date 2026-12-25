@@ -1,4 +1,6 @@
 import { me, shopDb } from "@/lib/auth";
+import { dayHistory } from "@/lib/history";
+import { getSettings } from "@/lib/settings";
 import * as views from "@/lib/views";
 import { dayStart, type Station } from "@/lib/shop";
 
@@ -15,7 +17,20 @@ export async function GET(req: Request) {
       const t = views.tab(d, Number(q.get("id")));
       // only people who take money get the ways to pay
       return t
-        ? Response.json({ tab: t, ready: views.ready(d), decided: views.decisions(d, who.id), methods: who.canClose ? views.payMethods(d) : [] }) : Response.json({ error: "closed" }, { status: 404 });
+        ? Response.json({
+            tab: t,
+            ready: views.ready(d),
+            decided: views.decisions(d, who.id),
+            methods: who.canClose ? views.payMethods(d) : [],
+            cashNotes: getSettings(d).cashNotes,
+          })
+        : Response.json({ error: "closed" }, { status: 404 });
+    }
+    case "history": {
+      if (who.role !== "owner") return Response.json({ error: "not_allowed" }, { status: 403 });
+      // any moment in the day will do, it's rounded to that day's 5am
+      const day = dayStart(Number(q.get("day")) || Date.now());
+      return Response.json({ day, today: dayStart(), visits: dayHistory(d, day) });
     }
     case "kitchen": {
       const asked = q.get("station") === "drink" ? "drink" : "food";

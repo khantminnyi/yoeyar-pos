@@ -203,6 +203,10 @@ const added: [table: string, column: string, type: string][] = [
   ["tables", "created_at", "integer"],
   ["cash_moves", "removed_by", "integer"],
   ["days", "opening_by", "integer"],
+  // which counter login said it was ready, for the owner's history
+  ["lines", "ready_by", "integer"],
+  // one portion of a bigger line marked ready on its own. it points back at the line the rest is still on
+  ["lines", "split_from", "text"],
 ];
 
 function migrate(db: DB) {

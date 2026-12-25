@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Icon } from "@/components/icons";
 import { useFeedback } from "@/components/toast";
 import type { AdminView } from "@/lib/admin";
+import { act, useLive } from "@/lib/live";
+import type { Settings } from "@/lib/settings-shape";
 import { box, btn, errorText, field, FieldError, onEnter, pick, primary, send } from "./shared";
 
 export function PayTab({ data }: { data: AdminView }) {
@@ -12,6 +14,21 @@ export function PayTab({ data }: { data: AdminView }) {
   const [adding, setAdding] = useState("");
   const [cash, setCash] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { data: shop } = useLive<{ settings: Settings }>("/api/settings");
+  const [notesBusy, setNotesBusy] = useState(false);
+
+  async function setNotes(on: boolean) {
+    if (notesBusy) return;
+    setNotesBusy(true);
+    try {
+      await act({ settings: { cashNotes: on } }, "/api/settings");
+      toast(on ? "ငွေစက္ကူ ခလုတ်တွေ ပြမယ်" : "ငွေစက္ကူ ခလုတ်တွေ မပြတော့ဘူး");
+    } catch {
+      toast("မသိမ်းရသေးဘူး။ ပြန်နှိပ်ပါ", { kind: "alert" });
+    } finally {
+      setNotesBusy(false);
+    }
+  }
 
   async function save(body: Record<string, unknown>, id: number | null, ok?: string) {
     try {
@@ -87,6 +104,23 @@ export function PayTab({ data }: { data: AdminView }) {
           <p className="text-[14px] leading-[1.8] text-mut">ငွေသားကိုပဲ အမ်းငွေ တွက်ပေးမယ်</p>
         </form>
       </div>
+      {shop && (
+        <div className="mt-4 max-w-xl space-y-2 rounded border border-line bg-white p-4 sm:p-5">
+          <p className="font-semibold">ငွေသား ရှင်းရင်</p>
+          <div className="flex flex-wrap gap-2">
+            <button disabled={notesBusy} onClick={() => !shop.settings.cashNotes && setNotes(true)} className={`${btn} ${pick(shop.settings.cashNotes)}`}>
+              <Icon name="cash" size={16} />
+              တစ်ရွက်ချင်း နှိပ်မယ်
+            </button>
+            <button disabled={notesBusy} onClick={() => shop.settings.cashNotes && setNotes(false)} className={`${btn} ${pick(!shop.settings.cashNotes)}`}>
+              တစ်ခါတည်း ရွေးမယ်
+            </button>
+          </div>
+          <p className="text-[14px] leading-[1.8] text-mut">
+            တစ်ရွက်ချင်းဆိုရင် 1,000 ကို နှစ်ခါ နှိပ်တာက 2,000 ပေးတာ။ နှစ်မျိုးလုံး ပြန်အမ်းရမယ့်ငွေ တွက်ပေးမယ်။
+          </p>
+        </div>
+      )}
     </div>
   );
 }

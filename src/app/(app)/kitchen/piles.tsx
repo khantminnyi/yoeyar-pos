@@ -5,7 +5,7 @@ import { Icon } from "@/components/icons";
 import type { KitchenTicket, Line } from "@/lib/views";
 import { Age, LateBox } from "./now";
 import { Remarks } from "./remarks";
-import { same, where, type Mark, type Where } from "./shared";
+import { leftOf, same, where, type Mark, type Where } from "./shared";
 
 type Pile = { key: string; sample: Line; parts: (Line & Where)[]; oldest: number };
 
@@ -31,9 +31,10 @@ export function usePiles(tickets: KitchenTicket[]) {
 type Props = { p: Pile; tickedKey: string; fresh: boolean; canAct: boolean; mark: Mark };
 
 export const PileCard = memo(function PileCard({ p, tickedKey, fresh, canAct, mark }: Props) {
-  const ticked = new Set(tickedKey.split(",").filter(Boolean));
-  const left = p.parts.filter((x) => !ticked.has(x.id));
-  const total = left.reduce((s, x) => s + x.qty, 0);
+  const tapped = leftOf(tickedKey);
+  const qty = (x: Line) => tapped.get(x.id) ?? x.qty;
+  const left = p.parts.filter((x) => qty(x) > 0);
+  const total = left.reduce((s, x) => s + qty(x), 0);
   const done = left.length === 0;
   return (
     <LateBox
@@ -55,12 +56,13 @@ export const PileCard = memo(function PileCard({ p, tickedKey, fresh, canAct, ma
       <Remarks options={p.sample.options} note={p.sample.note} parcel={p.sample.parcel} />
       <div className="mt-3 flex flex-wrap gap-2">
         {p.parts.map((x) => {
-          const on = ticked.has(x.id);
+          const n = qty(x);
+          const on = n === 0;
           return (
             <button
               key={x.id}
               disabled={!canAct || on}
-              onClick={() => mark([x], `${where(x)} · ${x.name} ရပြီ`)}
+              onClick={() => mark([x], n > 1 ? `${where(x)} · ${x.name} 1 ခု ရပြီ` : `${where(x)} · ${x.name} ရပြီ`, true)}
               className={`flex min-h-12 items-center gap-2 rounded border-2 pr-3 pl-1.5 font-bold whitespace-nowrap transition-colors ${
                 on ? "border-ready bg-ready text-white" : "border-line2 bg-white"
               }`}
@@ -73,13 +75,13 @@ export const PileCard = memo(function PileCard({ p, tickedKey, fresh, canAct, ma
                 {x.tableKind === "takeaway" && <Icon name="bag" size={14} />}
                 {x.tableLabel}
               </span>
-              <span className="num">×{x.qty}</span>
+              <span className="num">×{on ? x.qty : n}</span>
               {x.pendingCancel > 0 && !on && <Icon name="bell" size={18} className="animate-pulse text-cancel" />}
               {on && <Icon name="check" size={18} />}
             </button>
           );
         })}
-        {canAct && left.length > 1 && (
+        {canAct && total > 1 && (
           <button
             onClick={() => mark(left, `${p.sample.name} ${total} ခု ရပြီ`)}
             className="ml-auto flex min-h-12 items-center gap-2 rounded bg-ready px-4 font-bold whitespace-nowrap text-white"

@@ -6,7 +6,7 @@ import { TableBadge } from "@/components/ready-column";
 import type { KitchenTicket, Line } from "@/lib/views";
 import { Age, LateBox } from "./now";
 import { Remarks } from "./remarks";
-import { same, where, type Mark } from "./shared";
+import { leftOf, same, where, type Mark } from "./shared";
 
 export function Tick({ on, size = 48 }: { on: boolean; size?: number }) {
   return (
@@ -24,8 +24,10 @@ export function Tick({ on, size = 48 }: { on: boolean; size?: number }) {
 type Props = { t: KitchenTicket; tickedKey: string; fresh: boolean; canAct: boolean; mark: Mark };
 
 export const Ticket = memo(function Ticket({ t, tickedKey, fresh, canAct, mark }: Props) {
-  const ticked = new Set(tickedKey.split(",").filter(Boolean));
-  const left = t.lines.filter((l) => !ticked.has(l.id));
+  const done = leftOf(tickedKey);
+  const qty = (l: Line) => done.get(l.id) ?? l.qty;
+  const left = t.lines.filter((l) => qty(l) > 0);
+  const leftQty = left.reduce((s, l) => s + qty(l), 0);
   const withWhere = (l: Line) => ({ ...l, tableLabel: t.tableLabel, tableKind: t.tableKind });
   return (
     <LateBox
@@ -52,15 +54,16 @@ export const Ticket = memo(function Ticket({ t, tickedKey, fresh, canAct, mark }
         </p>
       )}
       {t.lines.map((l) => {
-        const on = ticked.has(l.id);
+        const n = qty(l);
+        const on = n === 0;
         return (
           <button
             key={l.id}
             disabled={!canAct || on}
-            onClick={() => mark([withWhere(l)], `${where(t)} · ${l.name} ရပြီ`)}
+            onClick={() => mark([withWhere(l)], n > 1 ? `${where(t)} · ${l.name} 1 ခု ရပြီ` : `${where(t)} · ${l.name} ရပြီ`, true)}
             className={`flex w-full flex-wrap items-center gap-x-3 border-t border-line px-3 py-2.5 text-left transition-colors ${on ? "bg-ready-light" : ""}`}
           >
-            <span className={`num w-9 shrink-0 text-center text-2xl font-bold ${on ? "text-ready" : ""}`}>{l.qty}</span>
+            <span className={`num w-9 shrink-0 text-center text-2xl font-bold ${on ? "text-ready" : ""}`}>{on ? l.qty : n}</span>
             <span className={`min-w-0 flex-1 text-lg leading-[1.8] font-semibold ${on ? "text-ready line-through" : ""}`}>{l.name}</span>
             {canAct && <Tick on={on} />}
             {/* under the name and the tick, a long remark needs the whole width */}
@@ -76,7 +79,7 @@ export const Ticket = memo(function Ticket({ t, tickedKey, fresh, canAct, mark }
           </button>
         );
       })}
-      {canAct && left.length > 1 && (
+      {canAct && leftQty > 1 && (
         <button
           onClick={() => mark(left.map(withWhere), `${where(t)} · အကုန်ရပြီ`)}
           className="flex min-h-14 w-full items-center justify-center gap-2 border-t border-line bg-ready text-lg font-bold whitespace-nowrap text-white"

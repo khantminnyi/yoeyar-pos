@@ -32,6 +32,13 @@ describe("settings", () => {
     expect(s.shopName).toBe("ရိုးရာ");
   });
 
+  it("shows the cash notes until they're turned off", () => {
+    expect(getSettings(d).cashNotes).toBe(true);
+    saveSettings(d, { cashNotes: false });
+    expect(getSettings(d).cashNotes).toBe(false);
+    expect(() => saveSettings(d, { cashNotes: "no" })).toThrow();
+  });
+
   it("lets the thank you line be emptied", () => {
     saveSettings(d, { thanks: "" });
     expect(getSettings(d).thanks).toBe("");

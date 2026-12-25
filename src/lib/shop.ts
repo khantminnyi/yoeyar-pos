@@ -114,8 +114,6 @@ export function sendRound(d: DB, tabId: number, waiterId: number, lines: NewLine
     });
     if (soldOut.length) throw new ShopError("sold_out", "sold out", soldOut);
 
-    // they ordered more, so they are not paying yet
-    run(d, "update tabs set bill_asked_at = null where id = ?", tabId);
     const round = ((one(d, "select max(round) r from lines where tab_id = ?", tabId)!.r as number | null) ?? 0) + 1;
     for (const p of prepared) {
       run(
@@ -153,21 +151,50 @@ export function liveQty(d: DB, lineId: string) {
   return (l.qty as number) - gone;
 }
 
-export function markReady(d: DB, lineId: string, now = Date.now()) {
+export function markReady(d: DB, lineId: string, by: number | null = null, now = Date.now()) {
   return tx(d, () => {
     const l = line(d, lineId);
     if (l.status !== "queued") throw new ShopError("bad_state", "not waiting");
-    run(d, "update lines set status = 'ready', ready_at = ? where id = ?", now, lineId);
+    run(d, "update lines set status = 'ready', ready_at = ?, ready_by = ? where id = ?", now, by, lineId);
+  });
+}
+
+// three teas for a table rarely come out at once. one tap is one cup: it goes on as a line of its own
+// and the rest stay on the counter under the same id. the last one just marks the line
+export function markReadyOne(d: DB, lineId: string, by: number | null = null, now = Date.now()) {
+  return tx(d, () => {
+    const l = line(d, lineId);
+    if (l.status !== "queued") throw new ShopError("bad_state", "not waiting");
+    // what a pending cancel would take stays behind, the kitchen still has to answer it
+    if (liveQty(d, lineId) - pendingQty(d, lineId) < 2) {
+      run(d, "update lines set status = 'ready', ready_at = ?, ready_by = ? where id = ?", now, by, lineId);
+      return lineId;
+    }
+    // not a count: an undone one is deleted, and a reused id would look old to the tablets that saw it
+    const id = `${lineId}_${Math.random().toString(36).slice(2, 6)}`;
+    run(d, "update lines set qty = qty - 1 where id = ?", lineId);
+    run(
+      d,
+      `insert into lines (id, tab_id, round, item_id, name, station, qty, unit_price, options, note, parcel, waiter_id, created_at,
+         status, ready_at, ready_by, split_from)
+       select ?, tab_id, round, item_id, name, station, 1, unit_price, options, note, parcel, waiter_id, created_at,
+         'ready', ?, ?, id from lines where id = ?`,
+      id,
+      now,
+      by,
+      lineId,
+    );
+    return id;
   });
 }
 
 // a whole pile or ticket at once. anything already done or cancelled in the meantime
 // is skipped rather than failing the lot
-export function markReadyMany(d: DB, lineIds: string[], now = Date.now()) {
+export function markReadyMany(d: DB, lineIds: string[], by: number | null = null, now = Date.now()) {
   return tx(d, () => {
     const done: string[] = [];
     for (const id of new Set(lineIds)) {
-      const r = run(d, "update lines set status = 'ready', ready_at = ? where id = ? and status = 'queued'", now, id);
+      const r = run(d, "update lines set status = 'ready', ready_at = ?, ready_by = ? where id = ? and status = 'queued'", now, by, id);
       if (Number(r.changes) > 0) done.push(id);
     }
     return done;
@@ -178,7 +205,16 @@ export function undoReady(d: DB, lineId: string) {
   return tx(d, () => {
     const l = line(d, lineId);
     if (l.status !== "ready") throw new ShopError("bad_state", "not ready");
-    run(d, "update lines set status = 'queued', ready_at = null where id = ?", lineId);
+    // a cup that went ready on its own goes back onto the line it came from, so the counter sees ×3 again
+    const from = l.split_from ? one(d, "select id, status from lines where id = ?", l.split_from as string) : undefined;
+    const touched = one(d, "select 1 from cancels where line_id = ?", lineId);
+    if (from?.status === "queued" && !touched) {
+      run(d, "update lines set qty = qty + ? where id = ?", l.qty as number, from.id as string);
+      run(d, "delete from lines where id = ?", lineId);
+      return from.id as string;
+    }
+    run(d, "update lines set status = 'queued', ready_at = null, ready_by = null where id = ?", lineId);
+    return lineId;
   });
 }
 
@@ -357,11 +393,6 @@ export function setOptionSoldOut(d: DB, optionId: number, soldOut: boolean, now 
   run(d, "update options set sold_out = ? where id = ?", soldOut ? now : 0, optionId);
 }
 
-export function askBill(d: DB, tabId: number, asked: boolean, now = Date.now()) {
-  const r = run(d, "update tabs set bill_asked_at = ? where id = ? and status = 'open'", asked ? now : null, tabId);
-  if (!r.changes) throw new ShopError("tab_closed", "table is not open");
-}
-
 export function setTabNote(d: DB, tabId: number, note: string | null) {
   const r = run(d, "update tabs set note = ? where id = ? and status = 'open'", note?.trim().slice(0, 200) || null, tabId);
   if (!r.changes) throw new ShopError("tab_closed", "table is not open");
@@ -462,7 +493,7 @@ export function reopenTab(d: DB, tabId: number, by: number, now = Date.now()) {
     if (t.kind === "table" && !t.active) throw new ShopError("table_taken", "table was removed");
     run(
       d,
-      "update tabs set status = 'open', closed_at = null, total = null, pay_method = null, pay_method_id = null, closed_by = null, bill_asked_at = null where id = ?",
+      "update tabs set status = 'open', closed_at = null, total = null, pay_method = null, pay_method_id = null, closed_by = null where id = ?",
       tabId,
     );
     run(d, "update tables set active = 1 where id = ? and kind = 'takeaway'", tab.table_id as number);

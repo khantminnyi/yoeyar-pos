@@ -18,12 +18,16 @@ function likelyNotes(total: number) {
   return [...new Set(ups)].filter((n) => n > total).slice(0, 3);
 }
 
+// the notes in people's wallets. 50 is too rare to be worth a button
+const NOTES = [100, 200, 500, 1000, 5000, 10000, 20000];
+
 // on a phone these open below the fold. the scroll margin keeps them clear of the pay button stuck to the bottom
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
 
 export function PaySheet({
   tab,
   methods,
+  cashNotes,
   busy,
   canAnswer,
   onPay,
@@ -31,6 +35,8 @@ export function PaySheet({
 }: {
   tab: TabView;
   methods: PayMethod[];
+  // tap every note handed over instead of picking the likely one
+  cashNotes: boolean;
   busy: boolean;
   // cashier and owner can answer a cancel when nobody is on the counter tablet, and take things off the bill
   canAnswer: boolean;
@@ -41,6 +47,9 @@ export function PaySheet({
   // "exact" follows the bill, a note stays what was tapped, typed is what is in the box
   const [pick, setPick] = useState<{ kind: "exact" } | { kind: "note"; n: number } | null>(null);
   const [typed, setTyped] = useState("");
+  // how many of each note, in the order they were tapped
+  const [notes, setNotes] = useState<Map<number, number>>(new Map());
+  const counted = [...notes].reduce((s, [n, c]) => s + n * c, 0);
   const total = billOf(tab.lines);
   // the totals the cashier has looked at, so a change underneath them is not paid by accident
   // their own take off or yes to a cancel adds the new total here, anything else moving the bill does not
@@ -49,7 +58,7 @@ export function PaySheet({
   // a second tap in the same moment would get past the busy flag, which is only set after render
   const sent = useRef(false);
   const waiting = tab.lines.filter((l) => l.status === "queued" || l.status === "ready").length;
-  const given = typed ? Number(typed) : pick?.kind === "exact" ? total : (pick?.n ?? null);
+  const given = typed ? Number(typed) : pick?.kind === "exact" ? total : pick ? pick.n : counted > 0 ? counted : null;
   const change = given !== null ? given - total : null;
   const moved = !seen.includes(total);
 
@@ -155,11 +164,68 @@ export function PaySheet({
                   if (!m.cash) {
                     setPick(null);
                     setTyped("");
+                    setNotes(new Map());
                   }
                 }}
               />
 
-              {method?.cash && (
+              {method?.cash && cashNotes && (
+                <div ref={intoView} className="anim-in mt-4 scroll-mb-32 rounded border border-line bg-canvas p-3">
+                  {/* the sums sit above the notes and keep their space, so a note never moves between two taps */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-lg">
+                      ပေးတာ <b className="num">{kyat(given ?? 0)}</b> ကျပ်
+                    </span>
+                    <button
+                      disabled={!counted && !pick}
+                      onClick={() => {
+                        setNotes(new Map());
+                        setPick(null);
+                      }}
+                      className="flex min-h-12 items-center gap-1.5 rounded border border-line2 bg-white px-3.5 font-semibold whitespace-nowrap disabled:opacity-40"
+                    >
+                      <Icon name="undo" size={18} />
+                      ပြန်စမယ်
+                    </button>
+                  </div>
+                  <div className="mt-2 mb-3 flex min-h-16 flex-col justify-center">
+                    {given === null ? <p className="px-1 leading-[1.8] font-semibold text-mut">ပေးတဲ့ ပိုက်ဆံကို တစ်ရွက်ချင်း နှိပ်ပါ</p> : <Change change={change} still />}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                    {NOTES.map((n) => {
+                      const c = notes.get(n) ?? 0;
+                      return (
+                        <button
+                          key={n}
+                          onClick={() => {
+                            setPick(null);
+                            setNotes((cur) => new Map(cur).set(n, (cur.get(n) ?? 0) + 1));
+                          }}
+                          className={`num relative flex min-h-14 items-center justify-center rounded border-2 px-2 text-lg font-bold whitespace-nowrap transition-transform active:scale-[0.95] ${
+                            c ? "border-ink bg-ink text-white" : "border-line2 bg-white"
+                          }`}
+                        >
+                          {kyat(n)}
+                          {c > 0 && <span className="absolute -top-2.5 -right-2 rounded-full border-2 border-ink bg-white px-2 text-[15px] leading-[1.8] text-ink">×{c}</span>}
+                        </button>
+                      );
+                    })}
+                    <button
+                      onClick={() => {
+                        setNotes(new Map());
+                        setPick({ kind: "exact" });
+                      }}
+                      className={`flex min-h-14 items-center justify-center rounded border-2 px-2 font-bold whitespace-nowrap transition-transform active:scale-[0.95] ${
+                        pick?.kind === "exact" ? "border-ink bg-ink text-white" : "border-line2 bg-white"
+                      }`}
+                    >
+                      အကွက်တိ
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {method?.cash && !cashNotes && (
                 <div ref={intoView} className="anim-in mt-4 scroll-mb-32 rounded border border-line bg-canvas p-3">
                   <p className="mb-2 font-semibold text-mut">ဘယ်လောက် ပေးလဲ</p>
                   <div className="flex flex-wrap gap-2">
@@ -197,17 +263,7 @@ export function PaySheet({
                       }`}
                     />
                   </div>
-                  {change !== null && change > 0 && (
-                    <p className="anim-pop mt-3 flex flex-wrap items-baseline justify-between gap-x-3 rounded bg-white px-4 py-2">
-                      <span className="text-lg font-semibold">ပြန်အမ်းရမယ်</span>
-                      <b className="num text-3xl break-all">{kyat(change)} ကျပ်</b>
-                    </p>
-                  )}
-                  {change !== null && change < 0 && (
-                    <p className="mt-3 rounded bg-alert px-4 py-2 font-semibold text-white">
-                      ငွေ မလောက်ဘူး။ <span className="num">{kyat(-change)}</span> ကျပ် လိုသေးတယ်
-                    </p>
-                  )}
+                  <Change change={change} />
                 </div>
               )}
 
@@ -227,6 +283,23 @@ export function PaySheet({
         </div>
       </div>
     </Sheet>
+  );
+}
+
+// still: in a box that keeps its place, no margin and no pop
+function Change({ change, still = false }: { change: number | null; still?: boolean }) {
+  if (change === null) return null;
+  if (change === 0)
+    return still ? <p className="rounded bg-white px-4 py-2 text-lg leading-[1.8] font-semibold">အကွက်တိပဲ၊ ပြန်အမ်းစရာ မရှိဘူး</p> : null;
+  return change > 0 ? (
+    <p className={`flex flex-wrap items-baseline justify-between gap-x-3 rounded bg-white px-4 py-2 ${still ? "" : "anim-pop mt-3"}`}>
+      <span className="text-lg font-semibold">ပြန်အမ်းရမယ်</span>
+      <b className="num text-3xl break-all">{kyat(change)} ကျပ်</b>
+    </p>
+  ) : (
+    <p className={`rounded bg-alert px-4 py-2 leading-[1.8] font-semibold text-white ${still ? "" : "mt-3"}`}>
+      ငွေ မလောက်ဘူး။ <span className="num">{kyat(-change)}</span> ကျပ် လိုသေးတယ်
+    </p>
   );
 }
 

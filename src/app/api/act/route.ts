@@ -23,7 +23,6 @@ type Act =
   | { type: "merge"; tabId: number; intoTabId: number }
   | { type: "close"; tabId: number; methodId: number | null; expect: number }
   | { type: "reopen"; tabId: number }
-  | { type: "askBill"; tabId: number; asked: boolean }
   | { type: "changePay"; tabId: number; methodId: number }
   | { type: "split"; tabId: number }
   | { type: "optionSoldOut"; optionId: number; soldOut: boolean };
@@ -42,7 +41,6 @@ const allowed: Record<Act["type"], Role[]> = {
   undoTakeOff: ["cashier", "owner"],
   askCancel: floor,
   note: floor,
-  askBill: floor,
   move: floor,
   merge: floor,
   // who can close is per person (owner always, others if ticked in the editor), checked below
@@ -142,8 +140,6 @@ function parse(b: unknown): Act {
     case "reopen":
     case "split":
       return { type: b.type, tabId: id(b.tabId) } as Act;
-    case "askBill":
-      return { type: "askBill", tabId: id(b.tabId), asked: flag(b.asked) };
     case "changePay":
       return { type: "changePay", tabId: id(b.tabId), methodId: id(b.methodId) };
   }
@@ -199,14 +195,15 @@ export async function POST(req: Request) {
       case "send":
         out = shop.sendRound(d, a.tabId, who.id, a.lines);
         break;
+      // one portion. a lost reply tapped again must not take a second one
       case "ready":
-        shop.markReady(d, a.lineId);
+        out = once(key, who.id, () => ({ done: [shop.markReadyOne(d, a.lineId, who.id)] }));
         break;
       case "unready":
-        shop.undoReady(d, a.lineId);
+        out = { lineId: shop.undoReady(d, a.lineId) };
         break;
       case "readyMany":
-        out = { done: shop.markReadyMany(d, a.lineIds) };
+        out = { done: shop.markReadyMany(d, a.lineIds, who.id) };
         break;
       case "served":
         shop.markServed(d, a.lineId, who.id);
@@ -234,9 +231,6 @@ export async function POST(req: Request) {
         break;
       case "note":
         shop.setTabNote(d, a.tabId, a.note);
-        break;
-      case "askBill":
-        shop.askBill(d, a.tabId, a.asked);
         break;
       case "move":
         shop.moveTab(d, a.tabId, a.toTableId);

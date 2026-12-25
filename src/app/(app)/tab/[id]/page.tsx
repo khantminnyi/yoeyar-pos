@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { useMe } from "@/components/me";
@@ -35,7 +35,6 @@ export default function TabPage() {
 
 function Order({ tabId }: { tabId: number }) {
   const router = useRouter();
-  const params = useSearchParams();
   const me = useMe();
   const now = useNow();
   const { toast, confirm } = useFeedback();
@@ -44,6 +43,7 @@ function Order({ tabId }: { tabId: number }) {
     ready: ReadyLine[];
     decided: Decision[];
     methods: PayMethod[];
+    cashNotes: boolean;
   }>(`/api/view?v=tab&id=${tabId}`);
   const { data: menu } = useLive<Menu>("/api/view?v=menu");
 
@@ -72,7 +72,6 @@ function Order({ tabId }: { tabId: number }) {
   const [inflight, setInflight] = useState(noIds);
   const [paying, setPaying] = useState(false);
   const [closing, setClosing] = useState(false);
-  const [billing, setBilling] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // narrow screens show the menu or the order, never both
   const [wantOrder, setShowOrder] = useState(false);
@@ -137,18 +136,6 @@ function Order({ tabId }: { tabId: number }) {
       setProblem(null);
     }
   }
-
-  // the cashier's board links here with ?pay=1. open the bill once, then drop the param
-  const wantsPay = params.get("pay") === "1";
-  const [payHandled, setPayHandled] = useState(false);
-  if (wantsPay && tab && !payHandled) {
-    setPayHandled(true);
-    if (me.canClose && draft.length === 0) setPaying(true);
-  }
-  const loaded = !!tab;
-  useEffect(() => {
-    if (wantsPay && loaded) router.replace(`/tab/${tabId}`);
-  }, [wantsPay, loaded, router, tabId]);
 
   const parcelByDefault = tab?.kind === "takeaway";
   const items = new Map(menu?.items.map((i) => [i.id, i]) ?? []);
@@ -330,27 +317,6 @@ function Order({ tabId }: { tabId: number }) {
     }
   }
 
-  async function toggleBill() {
-    if (!tab || billing) return;
-    const asked = !tab.billAskedAt;
-    setBilling(true);
-    try {
-      await act({ type: "askBill", tabId, asked });
-      toast(asked ? "ဘီလ်တောင်းပြီးပြီ" : "ဘီလ် မတောင်းတော့ဘူး", {
-        icon: "receipt",
-        kind: "info",
-        action: {
-          label: asked ? "မတောင်းတော့ဘူး" : "ပြန်တောင်း",
-          run: () => void act({ type: "askBill", tabId, asked: !asked }).catch(() => toast("မသွားဘူး။ ပြန်နှိပ်ပါ", { kind: "alert" })),
-        },
-      });
-    } catch (e) {
-      toast(e instanceof ActError && e.code === "tab_closed" ? "ဒီစားပွဲ ပိတ်ပြီးသားပါ" : "မသွားဘူး။ ပြန်နှိပ်ပါ", { kind: "alert" });
-    } finally {
-      setBilling(false);
-    }
-  }
-
   async function split() {
     if (!tab) return;
     const base = tab.label.replace(/[^\d]/g, "");
@@ -434,8 +400,6 @@ function Order({ tabId }: { tabId: number }) {
   const late = tab ? tab.lines.some((l) => l.status === "queued" && minutes(l.createdAt, now) >= LATE.kitchen) : false;
   const rounds = new Map<number, Line[]>();
   for (const l of tab?.lines ?? []) rounds.set(l.round, [...(rounds.get(l.round) ?? []), l]);
-  const canAskBill = !!tab && draft.length === 0 && tab.lines.some((l) => l.status !== "cancelled");
-  const asked = !!tab?.billAskedAt;
   const typingRow = typing ? draft.find((d) => d.id === typing) : undefined;
 
   return (
@@ -638,21 +602,6 @@ function Order({ tabId }: { tabId: number }) {
                 ငွေရှင်းမယ်
               </button>
             )}
-            {canAskBill && (
-              <button
-                onClick={toggleBill}
-                disabled={billing}
-                className={`flex min-h-12 w-full flex-wrap items-center justify-center gap-x-2 rounded font-semibold transition-transform active:scale-[0.98] disabled:opacity-60 ${
-                  asked ? "bg-ink text-white" : me.canClose ? "border border-line2" : "border-2 border-ink font-bold"
-                }`}
-              >
-                <span className="flex items-center gap-2 whitespace-nowrap">
-                  <Icon name={asked ? "check" : "receipt"} size={20} />
-                  {asked ? "ဘီလ်တောင်းပြီးပြီ" : "ဘီလ်တောင်းတယ်"}
-                </span>
-                {asked && <span className="text-[15px] font-normal whitespace-nowrap opacity-80">ပြန်နှိပ်ရင် မတောင်းတော့ဘူး</span>}
-              </button>
-            )}
           </div>
         </div>
       </section>
@@ -689,6 +638,7 @@ function Order({ tabId }: { tabId: number }) {
           canAnswer={me.role === "cashier" || me.role === "owner"}
           tab={tab}
           methods={data?.methods ?? []}
+          cashNotes={data?.cashNotes ?? true}
           busy={closing}
           onPay={pay}
           onClose={() => setPaying(false)}

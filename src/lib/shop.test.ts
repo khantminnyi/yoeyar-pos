@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { openDb, type DB } from "./db";
 import { seed } from "./seed";
 import * as shop from "./shop";
-import { board, paidBill, paidSince } from "./views";
+import { paidBill, paidSince } from "./views";
 
 let d: DB;
 const waiter = 3;
@@ -272,6 +272,49 @@ describe("counter", () => {
     expect(shop.markReadyMany(d, ["x", "y", "z", "x"])).toEqual(["x"]);
     expect([lineStatus("x"), lineStatus("y"), lineStatus("z")]).toEqual(["ready", "ready", "cancelled"]);
   });
+
+  const qtyOf = (id: string) => (d.prepare("select qty from lines where id = ?").get(id) as { qty: number } | undefined)?.qty;
+
+  it("takes one at a time off a line of three", () => {
+    const t = shop.openTable(d, 5, waiter);
+    shop.sendRound(d, t, waiter, [{ id: "p", itemId: itemId("ပလာတာ"), qty: 3, optionIds: [] }]);
+    const first = shop.markReadyOne(d, "p", 5);
+    expect(first).not.toBe("p");
+    expect([qtyOf("p"), lineStatus("p"), qtyOf(first), lineStatus(first)]).toEqual([2, "queued", 1, "ready"]);
+    const second = shop.markReadyOne(d, "p", 5);
+    expect(second).not.toBe(first);
+    // the last one is the line itself
+    expect(shop.markReadyOne(d, "p", 5)).toBe("p");
+    expect([qtyOf("p"), lineStatus("p")]).toEqual([1, "ready"]);
+    expect(shop.billTotal(d, t)).toBe(3 * (d.prepare("select price from items where name = 'ပလာတာ'").get() as { price: number }).price);
+    expect(code(() => shop.markReadyOne(d, "p", 5))).toBe("bad_state");
+  });
+
+  it("puts an undone one back on its line", () => {
+    const t = shop.openTable(d, 5, waiter);
+    shop.sendRound(d, t, waiter, [{ id: "p", itemId: itemId("ပလာတာ"), qty: 2, optionIds: [] }]);
+    const one = shop.markReadyOne(d, "p", 5);
+    expect(shop.undoReady(d, one)).toBe("p");
+    expect([qtyOf("p"), lineStatus("p"), qtyOf(one)]).toEqual([2, "queued", undefined]);
+  });
+
+  it("keeps an undone one apart once the rest is ready too", () => {
+    const t = shop.openTable(d, 5, waiter);
+    shop.sendRound(d, t, waiter, [{ id: "p", itemId: itemId("ပလာတာ"), qty: 2, optionIds: [] }]);
+    const one = shop.markReadyOne(d, "p", 5);
+    shop.markReadyOne(d, "p", 5);
+    expect(shop.undoReady(d, one)).toBe(one);
+    expect([lineStatus(one), lineStatus("p")]).toEqual(["queued", "ready"]);
+  });
+
+  it("leaves what a cancel asks for on the counter", () => {
+    const t = shop.openTable(d, 5, waiter);
+    shop.sendRound(d, t, waiter, [{ id: "p", itemId: itemId("ပလာတာ"), qty: 2, optionIds: [] }]);
+    shop.askCancel(d, "p", 1, waiter);
+    // one to make and one they may not want: the tap marks the line, the cancel still waits on it
+    expect(shop.markReadyOne(d, "p", 5)).toBe("p");
+    expect(qtyOf("p")).toBe(2);
+  });
 });
 
 describe("paying", () => {
@@ -387,19 +430,6 @@ describe("day to day", () => {
     shop.markServed(d, "r", waiter);
     pay(t);
     expect(shop.sendRound(d, t, waiter, round)).toEqual({ round: null, added: 0 });
-  });
-});
-
-describe("asking for the bill", () => {
-  it("shows on the board and goes away when they order more", () => {
-    const t = shop.openTable(d, 13, waiter);
-    const on = () => board(d).find((b) => b.tabId === t)!;
-    shop.sendRound(d, t, waiter, [{ id: "b1", itemId: itemId("ပလာတာ"), qty: 2, optionIds: [] }]);
-    shop.askBill(d, t, true);
-    expect(on().billAskedAt).not.toBeNull();
-    expect(on().total).toBe(shop.billTotal(d, t));
-    shop.sendRound(d, t, waiter, [{ id: "b2", itemId: itemId("ပလာတာ"), qty: 1, optionIds: [] }]);
-    expect(on().billAskedAt).toBeNull();
   });
 });
 

@@ -1,4 +1,5 @@
 import { me, sameOrigin, shopDb } from "@/lib/auth";
+import { changed } from "@/lib/bus";
 import { getSettings, saveSettings } from "@/lib/settings";
 import { ShopError } from "@/lib/shop";
 
@@ -16,6 +17,8 @@ export async function POST(req: Request) {
   const d = shopDb();
   try {
     saveSettings(d, body?.settings);
+    // open tills pick up the cash notes switch straight away
+    changed();
     return Response.json({ settings: getSettings(d) });
   } catch (e) {
     if (e instanceof ShopError) return Response.json({ error: e.code, extra: e.extra }, { status: 400 });
