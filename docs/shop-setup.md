@@ -106,7 +106,15 @@ closing the small black server window closes the shop for every tablet.
 
 ## updating
 
-stop the server first, the update script won't run while it's up.
+laptop set up with setup.cmd: the desktop icon checks github every time it's clicked. if main has a newer commit and no table is open, it closes the server, downloads the zip and runs its setup.cmd in its own window, then opens the shop again. a few minutes, mostly the build. no internet means it just opens what's there. with a table open it says so and waits for the next click. if the new build fails the old one comes back.
+
+no usb, or an install from before the icon did this: in cmd on the laptop
+
+```
+cd /d %USERPROFILE%\Downloads && curl -L -o yoeyar.zip https://github.com/khantminnyi/yoeyar-pos/archive/refs/heads/main.zip && tar -xf yoeyar.zip && yoeyar-pos-main\setup.cmd
+```
+
+git checkout instead, stop the server first, the update script won't run while it's up.
 
 - windows: close the server window, run `scripts\update-shop.cmd`, then click the desktop icon
 - linux: `sudo systemctl stop yoeyar`, `bash scripts/update-shop.sh`, `sudo systemctl start yoeyar`

@@ -99,7 +99,8 @@ export function dayHistory(d: DB, start: number): Visit[] {
   for (const l of lines) {
     const s = steps.get(l.tab_id as number)!;
     const qty = (l.qty as number) - (cancelled.get(l.id as string) ?? 0);
-    if (l.ready_at)
+    // a line cancelled after it was ready has nothing left to show as ready
+    if (l.ready_at && qty > 0)
       s.push({
         at: l.ready_at as number,
         what: "ready",

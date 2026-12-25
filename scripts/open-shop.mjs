@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { update } from "./update.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const port = Number(process.env.PORT || 3000);
@@ -72,6 +73,11 @@ try {
   process.exit(0);
 }
 process.on("exit", () => fs.rmSync(lock, { force: true }));
+
+if (await update(root, port)) {
+  console.log("The update window does the rest and opens the shop when it's done.");
+  process.exit(0);
+}
 
 // a file and not a variable, so a first run that dies halfway still gets the real menu next time
 const menuPending = path.join(data, "menu-pending");

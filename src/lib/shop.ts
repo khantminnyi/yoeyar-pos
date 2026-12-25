@@ -165,7 +165,7 @@ export function markReadyOne(d: DB, lineId: string, by: number | null = null, no
   return tx(d, () => {
     const l = line(d, lineId);
     if (l.status !== "queued") throw new ShopError("bad_state", "not waiting");
-    // what a pending cancel would take stays behind, the kitchen still has to answer it
+    // one left, or one plus a cup they may not want: the whole line goes, the cancel still waits on it
     if (liveQty(d, lineId) - pendingQty(d, lineId) < 2) {
       run(d, "update lines set status = 'ready', ready_at = ?, ready_by = ? where id = ?", now, by, lineId);
       return lineId;

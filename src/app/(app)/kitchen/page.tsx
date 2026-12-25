@@ -248,11 +248,11 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
       if (one) return takeOne(lines[0], text);
       const ids = lines.map((l) => l.id).filter((id) => !tickedRef.current.has(id) && !sending.current.has(id));
       if (!ids.length) return;
-      // single taps still on their way go first, or they'd find the line already done
-      await Promise.all(ids.map((id) => inflight.current.get(id)));
       ids.forEach((id) => sending.current.add(id));
       setTicked((cur) => new Set([...cur, ...ids]));
       try {
+        // single taps still on their way go first, or they'd find the line already done
+        await Promise.all(ids.map((id) => inflight.current.get(id)));
         const r = await act<{ done: string[] }>({ type: "readyMany", lineIds: ids });
         // the other counter got there first. nothing went wrong, so no alarm
         if (r.done.length === 0) toast("တခြားသူ နှိပ်ပြီးသားပါ", { kind: "info", sound: null });

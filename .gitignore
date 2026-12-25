@@ -50,3 +50,4 @@ next-env.d.ts
 
 # node and packages that setup.cmd unpacks
 /tools/
+/.version

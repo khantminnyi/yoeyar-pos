@@ -23,7 +23,7 @@ function words(s: Step): { icon: IconName; text: string; tone?: string } {
     case "order":
       return { icon: "send", text: `မှာတယ် · ${s.name}${x(s.qty)}${s.extra ? ` (${s.extra})` : ""}` };
     case "ready":
-      return { icon: "cloche", text: `ရပြီ · ${s.name}${x(s.qty)} ${s.took > 0 ? ` · ${s.took} မိနစ် ကြာတယ်` : ""}`, tone: "text-ready" };
+      return { icon: "cloche", text: `ရပြီ · ${s.name}${x(s.qty)}${s.took > 0 ? ` · ${s.took} မိနစ် ကြာတယ်` : ""}`, tone: "text-ready" };
     case "served":
       return { icon: "checkCircle", text: `စားပွဲကို ပေးပြီး · ${s.name}${x(s.qty)}` };
     case "cancelAsk":
