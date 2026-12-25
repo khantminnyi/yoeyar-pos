@@ -39,6 +39,21 @@ export async function latest() {
   }
 }
 
+// github can still answer with the commit before for a minute after a push, and a different
+// commit isn't always a newer one. only go forward
+async function newer(have, sha) {
+  if (!have || !/^[0-9a-f]{40}$/.test(have)) return true;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${repo}/compare/${have}...${sha}`, {
+      headers: { accept: "application/vnd.github+json", "user-agent": "yoeyar-shop" },
+      signal: AbortSignal.timeout(5000),
+    });
+    return r.ok && (await r.json()).status === "ahead";
+  } catch {
+    return false;
+  }
+}
+
 // a table still eating would lose the shop for the few minutes the build takes.
 // can't tell counts as busy
 function tablesOpen(root) {
@@ -101,7 +116,8 @@ export async function update(root, port) {
     fs.rmSync(busy, { force: true });
   }
   const sha = await latest();
-  if (!sha || sha === read(versionFile(root)) || sha === read(failedFile(root))) return false;
+  const have = read(versionFile(root));
+  if (!sha || sha === have || sha === read(failedFile(root)) || !(await newer(have, sha))) return false;
   const open = tablesOpen(root);
   if (open > 0) {
     console.log(`There's a newer version. It goes in by itself the next time no table is open (${open} open now).`);
