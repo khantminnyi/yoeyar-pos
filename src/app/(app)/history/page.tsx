@@ -36,6 +36,8 @@ function words(s: Step): { icon: IconName; text: string; tone?: string } {
       return { icon: "trash", text: `ဘီလ်ကနေ ဖယ်တယ် · ${s.detail ?? ""}`, tone: "text-cancel" };
     case "offUndone":
       return { icon: "undo", text: `ဖယ်တာ ပြန်ထည့်တယ် · ${s.detail ?? ""}` };
+    case "counted":
+      return { icon: "minus", text: `သုံးတာ ရေတယ် · ${s.detail ?? ""}` };
     case "reopen":
       return { icon: "undo", text: `ရှင်းပြီးသား ပြန်ဖွင့်တယ် · ${kyat(s.amount)} ကျပ်`, tone: "text-cancel" };
     case "method":

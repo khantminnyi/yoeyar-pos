@@ -30,6 +30,13 @@ export function waited(since: number, now: number) {
   return `${Math.floor(m / 1440)} ရက်`;
 }
 
+// like waited but keeps the minutes, "1 hour" says too little about a table
+export function sat(since: number, now: number) {
+  const m = minutes(since, now);
+  if (m < 60 || m >= 24 * 60) return waited(since, now);
+  return `${Math.floor(m / 60)} နာရီ${m % 60 ? ` ${m % 60} မိနစ်` : ""}`;
+}
+
 export function tableName(label: string, kind: "table" | "takeaway") {
   return kind === "takeaway" ? `ပါဆယ် ${label}` : `စားပွဲ ${label}`;
 }
@@ -45,4 +52,7 @@ export const roleName: Record<string, string> = {
   owner: "ဆိုင်ရှင်",
 };
 
-export const stationName = { food: "မီးဖိုချောင်", drink: "လက်ဖက်ရည် ကောင်တာ" };
+export const stationName = { food: "မီးဖိုချောင်", drink: "လက်ဖက်ရည် ကောင်တာ", self: "စားပွဲထိုး ကိုယ်တိုင်ယူ" };
+
+// a table is yours if the owner gave it to you or you opened it. two people can share one
+export const isMine = (t: { staffIds: number[]; waiterId: number | null }, id: number) => t.waiterId === id || t.staffIds.includes(id);

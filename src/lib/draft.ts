@@ -77,13 +77,16 @@ export function unitPrice(d: Kind, i: MenuItem) {
   return i.price + extra + (d.parcel ? i.parcelExtra : 0);
 }
 
+// a sent line counts samosas, the menu counts plates of four
+export const servings = (l: Pick<Line, "pieces">, qty: number) => (l.pieces ? Math.ceil(qty / l.pieces) : qty);
+
 // puts a whole earlier round into the draft. whatever can't go in untouched is skipped and named
 export function repeatInto(cur: Draft[], lines: Line[], items: ReadonlyMap<number, MenuItem>, mkId: () => string, frozen?: ReadonlySet<string>) {
   let draft = cur;
   let added = 0;
   const skipped: string[] = [];
   for (const l of lines) {
-    const qty = l.qty - l.pendingCancel;
+    const qty = servings(l, l.qty + l.unused - l.pendingCancel);
     if (l.status === "cancelled" || qty < 1) continue;
     const item = l.itemId ? items.get(l.itemId) : undefined;
     if (!item || itemOut(item)) {

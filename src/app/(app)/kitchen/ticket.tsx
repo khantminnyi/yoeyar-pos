@@ -60,7 +60,7 @@ export const Ticket = memo(function Ticket({ t, tickedKey, fresh, canAct, mark }
           <button
             key={l.id}
             disabled={!canAct || on}
-            onClick={() => mark([withWhere(l)], n > 1 ? `${where(t)} · ${l.name} 1 ခု ရပြီ` : `${where(t)} · ${l.name} ရပြီ`, true)}
+            onClick={() => mark([withWhere(l)], n > 1 && !l.pieces ? `${where(t)} · ${l.name} 1 ခု ရပြီ` : `${where(t)} · ${l.name} ရပြီ`, true)}
             className={`flex w-full flex-wrap items-center gap-x-3 border-t border-line px-3 py-2.5 text-left transition-colors ${on ? "bg-ready-light" : ""}`}
           >
             <span className={`num w-9 shrink-0 text-center text-2xl font-bold ${on ? "text-ready" : ""}`}>{on ? l.qty : n}</span>

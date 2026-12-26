@@ -296,16 +296,16 @@ export function reopenDay(d: DB, start: unknown, now = Date.now()) {
 
 export type ItemSum = { name: string; qty: number; money: number };
 
-// accepted cancels come off the qty, same as billTotal
+// accepted cancels come off the qty, same as billTotal. four samosas are one plate here, or they'd top the list every day
 export function topItems(d: DB, from: number, to: number, limit: number): ItemSum[] {
   const rows = d
     .prepare(
-      `select name, sum(q) qty, sum(q * unit_price) money from (
-         select l.name, l.unit_price,
+      `select name, max(1, cast(round(sum(q * 1.0 / max(pieces, 1))) as integer)) qty, sum(q * unit_price) money from (
+         select l.name, l.unit_price, l.pieces,
            l.qty - coalesce((select sum(qty) from cancels where line_id = l.id and status = 'accepted'), 0) q
          from lines l join tabs b on b.id = l.tab_id
          where b.status = 'closed' and b.total > 0 and b.closed_at >= ? and b.closed_at < ? and l.status != 'cancelled'
-       ) group by name having qty > 0 order by qty desc, money desc, name limit ?`,
+       ) group by name having sum(q) > 0 order by qty desc, money desc, name limit ?`,
     )
     .all(from, to, limit) as Row[];
   return rows.map((r) => ({ name: r.name as string, qty: r.qty as number, money: r.money as number }));

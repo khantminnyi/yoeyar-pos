@@ -7,16 +7,16 @@ import { useFeedback } from "@/components/toast";
 import { chime } from "@/lib/chime";
 import { kyat, stationName } from "@/lib/my";
 import type { AdminView, EditItem } from "@/lib/admin";
-import type { Station } from "@/lib/shop";
+import type { Goes } from "@/lib/shop";
 import { useBack, useDiscard, useGuard } from "./guard";
 import { ItemForm } from "./item-form";
 import { btn, digits, errorText, field, FieldError, onEnter, pick, primary, send, wrong } from "./shared";
 
 type Item = AdminView["items"][number];
 type Step = "cats" | "items" | "form";
-type CatDraft = { id?: number; name: string; station: Station };
+type CatDraft = { id?: number; name: string; station: Goes };
 
-const blank = (categoryId: number): EditItem => ({ categoryId, name: "", price: 0, parcelExtra: 0, popular: false, active: true, groups: [] });
+const blank = (categoryId: number): EditItem => ({ categoryId, name: "", price: 0, parcelExtra: 0, popular: false, active: true, station: null, pieces: 0, groups: [] });
 const isWide = () => window.matchMedia("(min-width: 1024px)").matches;
 
 export function MenuTab({ data }: { data: AdminView }) {
@@ -178,6 +178,7 @@ export function MenuTab({ data }: { data: AdminView }) {
             {it.name}
           </span>
           {(wide || !it.active) && <span className="block text-[13px] text-mut">{catName(it.categoryId)}</span>}
+          {it.station && <span className="block text-[13px] text-mut">{stationName[it.station]}</span>}
           {was[it.id] !== undefined && was[it.id] !== it.price && <s className="num block text-[14px] text-mut">{kyat(was[it.id])}</s>}
           {cameFrom?.saved && cameFrom.id === it.id && (
             <span className="flex items-center gap-1 text-[14px] text-mut lg:hidden">
@@ -473,7 +474,7 @@ function CategorySheet({ start, inside, onClose, onSaved, onDeleted }: { start: 
         <div>
           <p className="mb-1 text-[14px] text-mut">ဘယ်ကို ပို့မလဲ</p>
           <div className="flex flex-wrap gap-2">
-            {(["food", "drink"] as const).map((s) => (
+            {(["food", "drink", "self"] as const).map((s) => (
               <button key={s} onClick={() => setStation(s)} className={`${btn} ${pick(station === s)}`}>
                 {stationName[s]}
               </button>

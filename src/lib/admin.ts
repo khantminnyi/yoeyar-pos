@@ -1,5 +1,5 @@
 import { tx, type DB } from "./db";
-import { ShopError, type Station } from "./shop";
+import { ShopError, type Goes, type Station } from "./shop";
 import type { Role } from "./auth";
 
 type Row = Record<string, unknown>;
@@ -34,16 +34,20 @@ export type EditItem = {
   parcelExtra: number;
   popular: boolean;
   active: boolean;
+  // null follows the category
+  station: Goes | null;
+  // pieces in a serving when only the used ones are paid for, 0 = normal
+  pieces: number;
   groups: EditGroup[];
 };
-export type EditStaff = { id?: number; name: string; role: Role; active: boolean; canClose: boolean; pin?: string };
+export type EditStaff = { id?: number; name: string; role: Role; active: boolean; canClose: boolean; pin?: string; tableIds?: number[] };
 
 export type AdminView = {
-  categories: { id: number; name: string; station: Station }[];
+  categories: { id: number; name: string; station: Goes }[];
   // ordered = it is on a bill somewhere, so it can be hidden but not deleted
   items: (EditItem & { id: number; ordered: boolean })[];
   notes: { id: number; station: Station; text: string }[];
-  staff: { id: number; name: string; role: Role; active: boolean; canClose: boolean; pin: string }[];
+  staff: { id: number; name: string; role: Role; active: boolean; canClose: boolean; pin: string; tableIds: number[] }[];
   tables: { id: number; label: string; busy: boolean }[];
   methods: { id: number; name: string; cash: boolean; active: boolean }[];
   anyOrders: boolean;
@@ -53,12 +57,13 @@ export type AdminView = {
 export function view(d: DB, meId = 0): AdminView {
   const groups = all(d, "select id, item_id, name, multi from option_groups order by sort, id");
   const options = all(d, "select id, group_id, name, price, is_default from options order by sort, id");
+  const tablesOf = all(d, "select x.staff_id, x.table_id from staff_tables x join tables t on t.id = x.table_id and t.active = 1 order by t.sort, t.id");
   const ordered = new Set(all(d, "select distinct item_id from lines").map((r) => r.item_id));
   return {
-    categories: all(d, "select id, name, station from categories order by sort, id").map((r) => ({
+    categories: all(d, "select id, name, case when self = 1 then 'self' else station end station from categories order by sort, id").map((r) => ({
       id: r.id as number,
       name: r.name as string,
-      station: r.station as Station,
+      station: r.station as Goes,
     })),
     // inactive items stay listed so the owner can bring them back
     items: all(d, "select * from items order by sort, id").map((r) => ({
@@ -69,6 +74,8 @@ export function view(d: DB, meId = 0): AdminView {
       parcelExtra: r.parcel_extra as number,
       popular: !!r.popular,
       active: !!r.active,
+      station: (r.station as Goes) ?? null,
+      pieces: r.pieces as number,
       ordered: ordered.has(r.id as number),
       groups: groups
         .filter((g) => g.item_id === r.id)
@@ -93,6 +100,7 @@ export function view(d: DB, meId = 0): AdminView {
       active: !!r.active,
       canClose: r.role === "owner" || !!r.can_close,
       pin: r.pin as string,
+      tableIds: tablesOf.filter((x) => x.staff_id === r.id).map((x) => x.table_id as number),
     })),
     tables: all(
       d,
@@ -143,6 +151,18 @@ function needStation(s: unknown): Station {
   return s;
 }
 
+function needGoes(s: unknown): Goes {
+  return s === "self" ? s : needStation(s);
+}
+
+function needPieces(n: unknown, price: number) {
+  if (n === undefined || n === 0) return 0;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 2 || n > 50) throw new ShopError("bad_pieces", "bad piece count", { field: "pieces" });
+  // 1000 for 3 would put 333.33 on the bill
+  if (price % n) throw new ShopError("uneven", "price doesn't split evenly", { field: "pieces" });
+  return n;
+}
+
 // within is the part of ids that should look like one list (eg only the visible items), the rest keep their places
 function reorder(d: DB, table: string, ids: number[], id: number, dir: -1 | 1, within = ids) {
   const i = within.indexOf(id);
@@ -154,17 +174,20 @@ function reorder(d: DB, table: string, ids: number[], id: number, dir: -1 | 1, w
   ids.forEach((x, k) => run(d, `update ${table} set sort = ? where id = ?`, k, x));
 }
 
-export function saveCategory(d: DB, c: { id?: number; name: string; station: Station }) {
+export function saveCategory(d: DB, c: { id?: number; name: string; station: Goes }) {
   return tx(d, () => {
     const name = needName(c.name, LIMIT.name);
-    const station = needStation(c.station);
+    const goes = needGoes(c.station);
+    const self = goes === "self" ? 1 : 0;
     if (c.id !== undefined) {
       needId(c.id);
-      if (!one(d, "select 1 from categories where id = ?", c.id)) throw new ShopError("no_category", "category not found");
-      run(d, "update categories set name = ?, station = ? where id = ?", name, station, c.id);
+      const had = one(d, "select station from categories where id = ?", c.id);
+      if (!had) throw new ShopError("no_category", "category not found");
+      // self keeps the counter it had, someone still has to say when it runs out
+      run(d, "update categories set name = ?, station = ?, self = ? where id = ?", name, goes === "self" ? (had.station as string) : goes, self, c.id);
       return c.id;
     }
-    return Number(run(d, "insert into categories (name, station, sort) values (?, ?, ?)", name, station, nextSort(d, "categories")).lastInsertRowid);
+    return Number(run(d, "insert into categories (name, station, self, sort) values (?, ?, ?, ?)", name, goes === "self" ? "food" : goes, self, nextSort(d, "categories")).lastInsertRowid);
   });
 }
 
@@ -265,6 +288,15 @@ export function saveItem(d: DB, it: EditItem) {
     const name = needName(it.name, LIMIT.item, "name");
     const price = needPrice(it.price, "price");
     const parcel = needPrice(it.parcelExtra ?? 0, "parcel");
+    const station = it.station === null || it.station === undefined ? null : needGoes(it.station);
+    const pieces = needPieces(it.pieces, price);
+    if (pieces) {
+      // extras are shared over the pieces too
+      if (parcel % pieces) throw new ShopError("uneven", "price doesn't split evenly", { field: "parcel" });
+      it.groups.forEach((g, gi) => g?.options?.forEach((o, oi) => {
+        if (o?.price % pieces) throw new ShopError("uneven", "price doesn't split evenly", { field: `option:${gi}:${oi}` });
+      }));
+    }
     needId(it.categoryId);
     if (!one(d, "select 1 from categories where id = ?", it.categoryId)) throw new ShopError("no_category", "category not found");
     if (it.id !== undefined && !one(d, "select 1 from items where id = ?", needId(it.id))) throw new ShopError("no_item", "item not found");
@@ -285,11 +317,12 @@ export function saveItem(d: DB, it: EditItem) {
       // moved to another category, so it joins the end there. its old place means nothing in the new list
       const from = one(d, "select category_id c from items where id = ?", id)!.c;
       if (from !== it.categoryId) run(d, "update items set sort = ? where id = ?", nextSort(d, "items", "category_id = ?", it.categoryId), id);
-      run(d, "update items set category_id = ?, name = ?, price = ?, parcel_extra = ?, popular = ?, active = ? where id = ?", it.categoryId, name, price, parcel, popular, active, id);
+      run(d, "update items set category_id = ?, name = ?, price = ?, parcel_extra = ?, popular = ?, active = ?, station = ?, pieces = ? where id = ?",
+        it.categoryId, name, price, parcel, popular, active, station, pieces, id);
     } else {
       id = topId(d, "items") + 1;
-      run(d, "insert into items (id, category_id, name, price, parcel_extra, popular, active, sort) values (?, ?, ?, ?, ?, ?, ?, ?)",
-        id, it.categoryId, name, price, parcel, popular, active, nextSort(d, "items", "category_id = ?", it.categoryId));
+      run(d, "insert into items (id, category_id, name, price, parcel_extra, popular, active, station, pieces, sort) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        id, it.categoryId, name, price, parcel, popular, active, station, pieces, nextSort(d, "items", "category_id = ?", it.categoryId));
     }
     // choices dropped below free up their ids
     keepTopIds(d);
@@ -321,8 +354,13 @@ export function saveItem(d: DB, it: EditItem) {
 export function patchItem(d: DB, id: number, p: { price?: number; active?: boolean }) {
   needId(id);
   return tx(d, () => {
-    if (!one(d, "select 1 from items where id = ?", id)) throw new ShopError("no_item", "item not found");
-    if (p.price !== undefined) run(d, "update items set price = ? where id = ?", needPrice(p.price), id);
+    const had = one(d, "select pieces from items where id = ?", id);
+    if (!had) throw new ShopError("no_item", "item not found");
+    if (p.price !== undefined) {
+      const price = needPrice(p.price);
+      needPieces(had.pieces, price);
+      run(d, "update items set price = ? where id = ?", price, id);
+    }
     if (p.active !== undefined) run(d, "update items set active = ? where id = ?", p.active ? 1 : 0, id);
   });
 }
@@ -336,10 +374,13 @@ export function addGroupTo(d: DB, group: EditGroup, itemIds: number[]) {
     let added = 0;
     let skipped = 0;
     for (const id of new Set(itemIds.map(needId))) {
-      if (!one(d, "select 1 from items where id = ?", id)) throw new ShopError("no_item", "item not found");
+      const it = one(d, "select pieces from items where id = ?", id);
+      if (!it) throw new ShopError("no_item", "item not found");
+      const pieces = it.pieces as number;
+      const uneven = pieces > 0 && group.options.some((o) => o.price % pieces);
       const same = one(d, "select 1 from option_groups where item_id = ? and name = ?", id, clean(group.name));
       const count = all(d, "select id from option_groups where item_id = ?", id).length;
-      if (same || count >= LIMIT.groups) skipped++;
+      if (same || uneven || count >= LIMIT.groups) skipped++;
       else {
         insertGroup(d, id, group, nextSort(d, "option_groups", "item_id = ?", id));
         added++;
@@ -392,6 +433,14 @@ export function saveStaff(d: DB, s: EditStaff, actor?: number) {
     } else {
       if (!s.pin) throw new ShopError("bad_pin", "new staff needs a pin");
       s.id = Number(run(d, "insert into staff (name, pin, role, active, can_close) values (?, ?, ?, ?, ?)", name, s.pin, s.role, active, canClose).lastInsertRowid);
+    }
+    if (s.tableIds !== undefined) {
+      if (!Array.isArray(s.tableIds) || s.tableIds.length > LIMIT.tables) throw new ShopError("bad_input", "bad table list");
+      run(d, "delete from staff_tables where staff_id = ?", s.id);
+      for (const t of new Set(s.tableIds.map(needId))) {
+        if (!one(d, "select 1 from tables where id = ? and kind = 'table'", t)) throw new ShopError("no_table", "table not found");
+        run(d, "insert into staff_tables (staff_id, table_id) values (?, ?)", s.id, t);
+      }
     }
     // never lock everyone out of this screen
     if (!one(d, "select 1 from staff where role = 'owner' and active = 1")) throw new ShopError("last_owner", "need one owner");

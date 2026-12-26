@@ -3,7 +3,7 @@
 //   node scripts/menu.mjs menu.txt --check      just read the file and print what it understood
 //
 // the file:
-//   == ခေါက်ဆွဲ၊ ထမင်း food          a category, food or drink
+//   == ခေါက်ဆွဲ၊ ထမင်း food          a category, food or drink, or self if the waiter takes it without a counter
 //   ရှမ်းခေါက်ဆွဲ 1800 * parcel 200    name, price, * = popular, parcel N = extra for takeaway
 //     ခေါက်ဆွဲ: ဆန်ခေါက်ဆွဲ | ဂျုံခေါက်ဆွဲ 200     indented = a question, pick one. price after a choice is extra
 //     အပို+: ကြက်ဥ 500 | အသား 800                   name+ = can pick several
@@ -31,7 +31,7 @@ function parse(text) {
   text.replace(/^\uFEFF/, "").split(/\r?\n/).forEach((raw, i) => {
     const n = i + 1;
     if (!raw.trim() || raw.trim().startsWith("#")) return;
-    const cat = raw.match(/^==\s*(.+?)\s+(food|drink)\s*$/);
+    const cat = raw.match(/^==\s*(.+?)\s+(food|drink|self)\s*$/);
     if (cat) return cats.push({ name: cat[1], station: cat[2], items: [] });
     const c = cats.at(-1);
     if (!c) fail(n, "needs a == category line first");
@@ -110,12 +110,12 @@ d.exec("begin immediate");
 try {
   d.exec(`delete from options; delete from option_groups; delete from quick_notes where item_id is not null;
           delete from items; delete from categories;`);
-  const addCat = d.prepare("insert into categories (name, station, sort) values (?, ?, ?)");
+  const addCat = d.prepare("insert into categories (name, station, self, sort) values (?, ?, ?, ?)");
   const addItem = d.prepare("insert into items (category_id, name, price, popular, sort, parcel_extra) values (?, ?, ?, ?, ?, ?)");
   const addGroup = d.prepare("insert into option_groups (item_id, name, multi, sort) values (?, ?, ?, ?)");
   const addOpt = d.prepare("insert into options (group_id, name, price, is_default, sort) values (?, ?, ?, ?, ?)");
   cats.forEach((c, ci) => {
-    const catId = Number(addCat.run(c.name, c.station, ci).lastInsertRowid);
+    const catId = Number(addCat.run(c.name, c.station === "self" ? "food" : c.station, c.station === "self" ? 1 : 0, ci).lastInsertRowid);
     c.items.forEach((it, ii) => {
       const itemId = Number(addItem.run(catId, it.name, it.price, it.popular ? 1 : 0, ii, it.parcel).lastInsertRowid);
       it.groups.forEach((g, gi) => {

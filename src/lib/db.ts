@@ -148,11 +148,18 @@ create table if not exists bill_log (
   id integer primary key,
   at integer not null,
   by integer references staff(id),
-  -- off, off_undone, reopen, method, cancelled, empty, float. see BillEvent in shop.ts
+  -- off, off_undone, reopen, method, cancelled, empty, float, counted. see BillEvent in shop.ts
   what text not null,
   tab_id integer references tabs(id),
   amount integer not null default 0,
   detail text
+);
+
+-- which tables a waiter looks after
+create table if not exists staff_tables (
+  staff_id integer not null references staff(id),
+  table_id integer not null references tables(id),
+  primary key (staff_id, table_id)
 );
 
 create index if not exists bill_log_at on bill_log(at);
@@ -207,6 +214,15 @@ const added: [table: string, column: string, type: string][] = [
   ["lines", "ready_by", "integer"],
   // one portion of a bigger line marked ready on its own. it points back at the line the rest is still on
   ["lines", "split_from", "text"],
+  // waiter picks it up themselves, no counter involved. the check on categories.station only knows
+  // food and drink and sqlite can't loosen a check, so it sits beside it
+  ["categories", "self", "integer not null default 0"],
+  // food, drink or self. empty follows the category
+  ["items", "station", "text"],
+  // sold by the serving but paid by the piece, eg 4 cigarettes. 0 = normal
+  ["items", "pieces", "integer not null default 0"],
+  ["lines", "pieces", "integer not null default 0"],
+  ["bill_log", "line_id", "text"],
 ];
 
 function migrate(db: DB) {

@@ -2,10 +2,10 @@ import { isRemote, me, sameOrigin, shopDb } from "@/lib/auth";
 import { backupNow } from "@/lib/backup";
 import { changed } from "@/lib/bus";
 import * as admin from "@/lib/admin";
-import { ShopError, type Station } from "@/lib/shop";
+import { ShopError, type Goes, type Station } from "@/lib/shop";
 
 type Act =
-  | { type: "category"; id?: number; name: string; station: Station }
+  | { type: "category"; id?: number; name: string; station: Goes }
   | { type: "deleteCategory"; id: number }
   | { type: "item"; item: admin.EditItem }
   | { type: "deleteItem"; id: number }

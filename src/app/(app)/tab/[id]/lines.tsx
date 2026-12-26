@@ -4,7 +4,10 @@ import { Chips } from "@/components/chips";
 import { Icon, type IconName } from "@/components/icons";
 import { StatusPill } from "@/components/status";
 import type { Draft } from "@/lib/draft";
+import { lineTimes } from "@/lib/lines";
+import { kyat } from "@/lib/my";
 import type { Line, MenuItem } from "@/lib/views";
+import { UsedCount } from "./used";
 
 // a new row or the buttons under a tapped one can land below the fold on a long order
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
@@ -40,6 +43,7 @@ export function RoundHead({ round, onRepeat }: { round: number; onRepeat?: () =>
 
 export function SentLine({
   l,
+  now,
   open,
   onTap,
   onLess,
@@ -48,6 +52,7 @@ export function SentLine({
   onCancel,
 }: {
   l: Line;
+  now: number;
   open: boolean;
   onTap: () => void;
   onLess: () => void;
@@ -71,7 +76,21 @@ export function SentLine({
             <Chips options={l.options} note={l.note} parcel={l.parcel} />
           </span>
         )}
+        <span className="col-start-2 min-w-0 text-[14px] leading-[1.8] text-mut">
+          {lineTimes(l, now).map((t, i) => (
+            <span key={i} className="mr-2.5 inline-block whitespace-nowrap">
+              {t}
+            </span>
+          ))}
+        </span>
+        {!dead && (
+          <span className="text-right leading-[1.8]">
+            <b className="num block whitespace-nowrap">{kyat(l.unitPrice * l.qty)}</b>
+            {l.qty > 1 && <span className="num block text-[13px] whitespace-nowrap text-mut">{kyat(l.unitPrice)} စီ</span>}
+          </span>
+        )}
       </button>
+      {l.pieces > 0 && done && <UsedCount l={l} />}
       {open && (
         <div ref={intoView} className="anim-in mt-2.5 grid grid-cols-[repeat(4,auto)] gap-1.5">
           <Act onClick={onLess} disabled={left < 1} icon="minus">

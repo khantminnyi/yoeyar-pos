@@ -1,5 +1,5 @@
 import type { DB } from "./db";
-import { dayStart, isOut, type LineStatus, type PickedOption, type Station } from "./shop";
+import { dayStart, COUNTER, GOES, isOut, UNUSED, type Goes, type LineStatus, type PickedOption, type Station } from "./shop";
 
 export type BoardTable = {
   id: number;
@@ -8,6 +8,8 @@ export type BoardTable = {
   kind: "table" | "takeaway";
   tabId: number | null;
   waiterId: number | null;
+  // who looks after it, empty when nobody was picked
+  staffIds: number[];
   waiterName: string | null;
   openedAt: number | null;
   waiting: number;
@@ -24,8 +26,12 @@ export type Line = {
   round: number;
   itemId: number | null;
   name: string;
-  station: Station;
+  station: Goes;
   qty: number;
+  // paid by the piece, this many to a serving. 0 = normal
+  pieces: number;
+  // of those, how many came back untouched
+  unused: number;
   pendingCancel: number;
   // accepted cancels and take offs, so a served line can show what came off the bill
   takenOff?: number;
@@ -38,6 +44,7 @@ export type Line = {
   status: LineStatus;
   createdAt: number;
   readyAt: number | null;
+  servedAt: number | null;
   waiterName: string | null;
 };
 
@@ -58,6 +65,8 @@ export type ReadyLine = Line & {
   tableLabel: string;
   tableKind: "table" | "takeaway";
   waiterId: number | null;
+  staffIds: number[];
+  sentBy: number | null;
   tabId: number;
 };
 
@@ -113,7 +122,10 @@ export type MenuItem = {
   parcelExtra: number;
   popular: boolean;
   soldOut: boolean;
-  station: Station;
+  station: Goes;
+  // the counter that says when it ran out
+  counter: Station;
+  pieces: number;
   groups: MenuGroup[];
 };
 export type Menu = {
@@ -129,6 +141,7 @@ const lineCols = `
     l.qty - coalesce((select sum(qty) from cancels where line_id = l.id and status = 'accepted'), 0) live_qty,
     coalesce((select sum(qty) from cancels where line_id = l.id and status = 'pending'), 0) pending_qty,
     coalesce((select sum(qty) from cancels where line_id = l.id and status = 'accepted' and why is not null), 0) off_qty,
+    coalesce((select sum(qty) from cancels where line_id = l.id and status = 'accepted' and why = '${UNUSED}'), 0) unused_qty,
     (select group_concat(distinct why) from cancels where line_id = l.id and status = 'accepted' and why is not null) off_why,
     (select min(id) from cancels where line_id = l.id and status = 'pending') cancel_id`;
 const lineSelect = `select ${lineCols} from lines l left join staff s on s.id = l.waiter_id`;
@@ -139,8 +152,10 @@ function toLine(r: Row): Line {
     round: r.round as number,
     itemId: (r.item_id as number) ?? null,
     name: r.name as string,
-    station: r.station as Station,
+    station: r.station as Goes,
     qty: r.live_qty as number,
+    pieces: r.pieces as number,
+    unused: r.unused_qty as number,
     pendingCancel: r.pending_qty as number,
     takenOff: r.off_qty as number,
     offWhy: (r.off_why as string) ?? null,
@@ -152,11 +167,22 @@ function toLine(r: Row): Line {
     status: r.status as LineStatus,
     createdAt: r.created_at as number,
     readyAt: (r.ready_at as number) ?? null,
+    servedAt: (r.served_at as number) ?? null,
     waiterName: (r.waiter_name as string) ?? null,
   };
 }
 
+function staffOf(d: DB) {
+  const by = new Map<number, number[]>();
+  const rows = d
+    .prepare("select x.table_id t, x.staff_id s from staff_tables x join staff s on s.id = x.staff_id and s.active = 1 and s.role = 'waiter'")
+    .all() as { t: number; s: number }[];
+  for (const r of rows) by.set(r.t, [...(by.get(r.t) ?? []), r.s]);
+  return by;
+}
+
 export function board(d: DB): BoardTable[] {
+  const staff = staffOf(d);
   const rows = d
     .prepare(
       `select t.id, t.label, t.kind, b.id tab_id, b.part, b.waiter_id, s.name waiter_name, b.opened_at, b.note,
@@ -180,6 +206,7 @@ export function board(d: DB): BoardTable[] {
     kind: r.kind as "table" | "takeaway",
     tabId: (r.tab_id as number) ?? null,
     waiterId: (r.waiter_id as number) ?? null,
+    staffIds: staff.get(r.id as number) ?? [],
     waiterName: (r.waiter_name as string) ?? null,
     openedAt: (r.opened_at as number) ?? null,
     waiting: (r.waiting as number) ?? 0,
@@ -214,9 +241,10 @@ export function tab(d: DB, tabId: number): TabView | null {
 }
 
 export function ready(d: DB): ReadyLine[] {
+  const staff = staffOf(d);
   const rows = d
     .prepare(
-      `select ${lineCols}, t.label || coalesce(b.part, '') table_label, t.kind table_kind, b.waiter_id tab_waiter
+      `select ${lineCols}, t.label || coalesce(b.part, '') table_label, t.kind table_kind, b.waiter_id tab_waiter, b.table_id
        from lines l join tabs b on b.id = l.tab_id join tables t on t.id = b.table_id
        left join staff s on s.id = l.waiter_id
        where l.status = 'ready' order by l.ready_at`,
@@ -227,6 +255,8 @@ export function ready(d: DB): ReadyLine[] {
     tableLabel: r.table_label as string,
     tableKind: r.table_kind as "table" | "takeaway",
     waiterId: (r.tab_waiter as number) ?? null,
+    staffIds: staff.get(r.table_id as number) ?? [],
+    sentBy: (r.waiter_id as number) ?? null,
     tabId: r.tab_id as number,
   }));
 }
@@ -296,11 +326,11 @@ export function kitchen(d: DB, station: Station) {
   // whole items and single choices (one kind of noodle) both count as sold out
   const soldOut = d
     .prepare(
-      `select i.id, i.name from items i join categories c on c.id = i.category_id where c.station = ? and i.sold_out >= ? and i.active = 1
+      `select i.id, i.name from items i join categories c on c.id = i.category_id where ${COUNTER} = ? and i.sold_out >= ? and i.active = 1
        union all
        select -o.id, i.name || ' (' || o.name || ')' from options o join option_groups g on g.id = o.group_id
          join items i on i.id = g.item_id join categories c on c.id = i.category_id
-       where c.station = ? and o.sold_out >= ? and i.active = 1`,
+       where ${COUNTER} = ? and o.sold_out >= ? and i.active = 1`,
     )
     .all(station, Math.max(1, dayStart()), station, Math.max(1, dayStart())) as { id: number; name: string }[];
 
@@ -316,7 +346,8 @@ export function menu(d: DB): Menu {
   const groups = d.prepare("select id, item_id, name, multi from option_groups order by sort, id").all() as Row[];
   const options = d.prepare("select id, group_id, name, price, is_default, sold_out from options order by sort, id").all() as Row[];
   const items = (
-    d.prepare("select i.*, c.station from items i join categories c on c.id = i.category_id where i.active = 1 order by c.sort, i.sort, i.id").all() as Row[]
+    d.prepare(`select i.*, ${GOES} goes, ${COUNTER} counter from items i join categories c on c.id = i.category_id
+       where i.active = 1 order by c.sort, i.sort, i.id`).all() as Row[]
   ).map((r): MenuItem => ({
     id: r.id as number,
     categoryId: r.category_id as number,
@@ -325,7 +356,9 @@ export function menu(d: DB): Menu {
     parcelExtra: r.parcel_extra as number,
     popular: !!r.popular,
     soldOut: isOut(r.sold_out),
-    station: r.station as Station,
+    station: r.goes as Goes,
+    counter: r.counter as Station,
+    pieces: r.pieces as number,
     groups: groups
       .filter((g) => g.item_id === r.id)
       .map((g) => ({

@@ -14,6 +14,7 @@ type Act =
   | { type: "servedMany"; lineIds: string[] }
   | { type: "unserve"; lineId: string }
   | { type: "takeOff"; lineId: string; qty: number; why: string | null }
+  | { type: "used"; lineId: string; used: number }
   | { type: "undoTakeOff"; cancelId: number }
   | { type: "askCancel"; lineId: string; qty: number }
   | { type: "decideCancel"; cancelId: number; accept: boolean }
@@ -37,6 +38,8 @@ const allowed: Record<Act["type"], Role[]> = {
   served: floor,
   servedMany: floor,
   unserve: floor,
+  // whoever clears the table counts what went back
+  used: floor,
   takeOff: ["cashier", "owner"],
   undoTakeOff: ["cashier", "owner"],
   askCancel: floor,
@@ -64,10 +67,12 @@ const id = (v: unknown) => {
   if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1) throw new Bad();
   return v;
 };
-const qty = (v: unknown) => {
-  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 99) throw new Bad();
+const qty = (v: unknown, max = 99) => {
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > max) throw new Bad();
   return v;
 };
+// 99 plates of 50 pieces, a sent line counts pieces
+const SENT_MAX = 99 * 50;
 const flag = (v: unknown) => {
   if (typeof v !== "boolean") throw new Bad();
   return v;
@@ -116,9 +121,11 @@ function parse(b: unknown): Act {
     case "servedMany":
       return { type: b.type, lineIds: list(b.lineIds, 200, key) } as Act;
     case "askCancel":
-      return { type: "askCancel", lineId: key(b.lineId), qty: qty(b.qty) };
+      return { type: "askCancel", lineId: key(b.lineId), qty: qty(b.qty, SENT_MAX) };
     case "takeOff":
-      return { type: "takeOff", lineId: key(b.lineId), qty: qty(b.qty), why: maybeText(b.why, 120) };
+      return { type: "takeOff", lineId: key(b.lineId), qty: qty(b.qty, SENT_MAX), why: maybeText(b.why, 120) };
+    case "used":
+      return { type: "used", lineId: key(b.lineId), used: b.used === 0 ? 0 : id(b.used) };
     case "undoTakeOff":
       return { type: "undoTakeOff", cancelId: id(b.cancelId) };
     case "decideCancel":
@@ -216,6 +223,9 @@ export async function POST(req: Request) {
         break;
       case "takeOff":
         out = once(key, who.id, () => ({ cancelId: shop.takeOff(d, a.lineId, a.qty, a.why, who.id) }));
+        break;
+      case "used":
+        shop.countUsed(d, a.lineId, a.used, who.id);
         break;
       case "undoTakeOff":
         shop.undoTakeOff(d, a.cancelId, who.id);

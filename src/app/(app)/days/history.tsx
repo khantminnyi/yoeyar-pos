@@ -26,6 +26,7 @@ function logWords(e: LogEntry) {
   const d = e.detail ?? "";
   if (e.what === "off") return `ဘီလ်ကနေ ဖယ်တယ် · ${d}`;
   if (e.what === "off_undone") return `ဖယ်တာ ပြန်ထည့်တယ် · ${d}`;
+  if (e.what === "counted") return `သုံးတာ ရေတယ် · ${d}`;
   if (e.what === "reopen") return `ရှင်းပြီးသား ပြန်ဖွင့်တယ်${d ? ` · ${d}` : ""}`;
   if (e.what === "cancelled") return `ဖျက်ဖို့ ပြောတာ ကိုယ်တိုင် ဖျက်တယ် · ${d}`;
   if (e.what === "empty") return "အော်ဒါရှိတဲ့ စားပွဲကို 0 ကျပ်နဲ့ ပိတ်တယ်";

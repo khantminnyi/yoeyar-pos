@@ -10,7 +10,7 @@ export type Step =
   | { at: number; what: "served"; who: string | null; name: string; qty: number }
   | { at: number; what: "cancelAsk"; who: string | null; name: string; qty: number }
   | { at: number; what: "cancelYes" | "cancelNo"; who: string | null; name: string; qty: number }
-  | { at: number; what: "off" | "offUndone" | "reopen" | "method" | "empty"; who: string | null; detail: string | null; amount: number }
+  | { at: number; what: "off" | "offUndone" | "counted" | "reopen" | "method" | "empty"; who: string | null; detail: string | null; amount: number }
   | { at: number; what: "paid"; who: string | null; amount: number; method: string | null }
   | { at: number; what: "joined"; who: null };
 
@@ -69,7 +69,7 @@ export function dayHistory(d: DB, start: number): Visit[] {
   const log = d
     .prepare(
       `select g.*, s.name who from bill_log g left join staff s on s.id = g.by
-       where g.tab_id in (${ids}) and g.what in ('off','off_undone','reopen','method','empty')`,
+       where g.tab_id in (${ids}) and g.what in ('off','off_undone','counted','reopen','method','empty')`,
     )
     .all() as Row[];
 
@@ -100,7 +100,7 @@ export function dayHistory(d: DB, start: number): Visit[] {
     const s = steps.get(l.tab_id as number)!;
     const qty = (l.qty as number) - (cancelled.get(l.id as string) ?? 0);
     // a line cancelled after it was ready has nothing left to show as ready
-    if (l.ready_at && qty > 0)
+    if (l.ready_at && qty > 0 && l.station !== "self")
       s.push({
         at: l.ready_at as number,
         what: "ready",
@@ -118,7 +118,7 @@ export function dayHistory(d: DB, start: number): Visit[] {
     if (c.status !== "pending" && c.decided_at)
       s.push({ at: c.decided_at as number, what: c.status === "accepted" ? "cancelYes" : "cancelNo", who: (c.decider as string) ?? null, ...base });
   }
-  const kinds = { off: "off", off_undone: "offUndone", reopen: "reopen", method: "method", empty: "empty" } as const;
+  const kinds = { off: "off", off_undone: "offUndone", counted: "counted", reopen: "reopen", method: "method", empty: "empty" } as const;
   for (const g of log) {
     steps.get(g.tab_id as number)!.push({
       at: g.at as number,

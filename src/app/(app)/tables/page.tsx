@@ -10,8 +10,9 @@ import { LogoutButton, ReadyColumn } from "@/components/ready-column";
 import { Sheet } from "@/components/sheet";
 import { useFeedback } from "@/components/toast";
 import { act, isOffline, useClient, useLive, useNow } from "@/lib/live";
-import { clock, dayStart, kyat, LATE, minutes, waited } from "@/lib/my";
-import type { BoardTable, Decision, ReadyLine } from "@/lib/views";
+import { dayStart, isMine, kyat, LATE, minutes, sat, waited } from "@/lib/my";
+import type { BoardTable, Decision, PayMethod, ReadyLine, TabView } from "@/lib/views";
+import { PaySheet, usePay } from "../tab/[id]/pay";
 
 type View = "all" | "mine";
 
@@ -27,12 +28,15 @@ export default function Tables() {
   const [opening, setOpening] = useState<number | "ta" | null>(null);
   const [menu, setMenu] = useState(false);
   const [picked, setPicked] = useState<View | null>(null);
-  const viewKey = `tables-view-${me.id}`;
-  const view: View = picked ?? (client && localStorage.getItem(viewKey) === "mine" ? "mine" : "all");
+  const [paying, setPaying] = useState<number | null>(null);
   const isWaiter = me.role === "waiter";
+  // someone with tables of their own starts on those every shift. a look at the rest only lasts until the tab closes
+  const assigned = data?.tables.some((t) => t.staffIds.includes(me.id)) ?? false;
+  const viewKey = `tables-view-${me.id}`;
+  const view: View = picked ?? (client ? (sessionStorage.getItem(viewKey) as View | null) : null) ?? (assigned ? "mine" : "all");
 
   function pickView(v: View) {
-    localStorage.setItem(viewKey, v);
+    sessionStorage.setItem(viewKey, v);
     setPicked(v);
   }
 
@@ -70,8 +74,9 @@ export default function Tables() {
     }
   }
 
-  // mine hides other people's tables, but never one with food ready, and free tables stay so anyone can open one
-  const shown = isWaiter && view === "mine" ? groups.filter((g) => g.some((t) => !t.tabId || t.waiterId === me.id || t.ready > 0)) : groups;
+  // without tables of their own, mine is whatever they opened, plus free ones and any with food ready
+  const inMine = (t: BoardTable) => isMine(t, me.id) || (!assigned && (!t.tabId || t.ready > 0));
+  const shown = isWaiter && view === "mine" ? groups.filter((g) => g.some(inMine)) : groups;
   const hidden = groups.length - shown.length;
 
   const links: { href: string; label: string; icon: IconName }[] = [];
@@ -142,13 +147,13 @@ export default function Tables() {
           {isWaiter && (
             <div className="flex flex-wrap items-center gap-2 px-4 pt-4">
               <div className="flex rounded border border-line2 bg-white p-0.5">
-                {(["all", "mine"] as const).map((v) => (
+                {(["mine", "all"] as const).map((v) => (
                   <button
                     key={v}
                     onClick={() => pickView(v)}
                     className={`min-h-12 rounded px-4 font-semibold whitespace-nowrap ${view === v ? "bg-ink text-white" : "text-mut"}`}
                   >
-                    {v === "all" ? "အားလုံး" : "ကိုယ့်ဟာ"}
+                    {v === "all" ? "အားလုံး" : "ကိုယ့်စားပွဲ"}
                   </button>
                 ))}
               </div>
@@ -158,14 +163,15 @@ export default function Tables() {
           <div className="grid auto-rows-min grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 p-4 pb-24 lg:pb-4">
             {shown.map((g) =>
               g.length > 1 ? (
-                <SplitTile key={`s${g[0].id}`} parts={g} now={now} onOpen={go} />
+                <SplitTile key={`s${g[0].id}`} parts={g} now={now} onOpen={go} onPay={setPaying} />
               ) : (
-                <Tile key={g[0].tabId ?? `t${g[0].id}`} t={g[0]} now={now} busy={opening === g[0].id} onOpen={() => go(g[0])} />
+                <Tile key={g[0].tabId ?? `t${g[0].id}`} t={g[0]} now={now} busy={opening === g[0].id} onOpen={() => go(g[0])} onPay={setPaying} />
               ),
             )}
           </div>
         </div>
       </section>
+      {paying !== null && <QuickPay key={paying} tabId={paying} onClose={() => setPaying(null)} />}
     </main>
   );
 }
@@ -176,6 +182,40 @@ function Key({ cls, icon, children }: { cls: string; icon: IconName; children: R
       <Icon name={icon} size={16} />
       {children}
     </span>
+  );
+}
+
+// straight from the tables to the ways to pay, without opening the order first
+function QuickPay({ tabId, onClose }: { tabId: number; onClose: () => void }) {
+  const me = useMe();
+  const { data, gone } = useLive<{ tab: TabView; methods: PayMethod[]; cashNotes: boolean }>(`/api/view?v=tab&id=${tabId}`);
+  const { pay, closing } = usePay(onClose);
+  if (!data || gone) return null;
+  return (
+    <PaySheet
+      canAnswer={me.role === "cashier" || me.role === "owner"}
+      tab={data.tab}
+      methods={data.methods}
+      cashNotes={data.cashNotes}
+      busy={closing}
+      onPay={(m, total) => pay(data.tab, m, total)}
+      onClose={onClose}
+    />
+  );
+}
+
+// only once everything is on the table, before that the bill can't close anyway
+const canPay = (t: BoardTable, canClose: boolean) => canClose && t.tabId !== null && t.total > 0 && t.waiting + t.ready === 0;
+
+function PayButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="flex min-h-12 w-full items-center justify-center gap-1.5 rounded border-2 border-ink bg-white font-bold whitespace-nowrap transition-transform active:scale-[0.98]"
+    >
+      <Icon name="cash" size={20} />
+      ငွေရှင်းမယ်
+    </button>
   );
 }
 
@@ -228,7 +268,7 @@ function YesterdayPill() {
   );
 }
 
-function Tile({ t, now, busy, onOpen }: { t: BoardTable; now: number; busy: boolean; onOpen: () => void }) {
+function Tile({ t, now, busy, onOpen, onPay }: { t: BoardTable; now: number; busy: boolean; onOpen: () => void; onPay: (tabId: number) => void }) {
   const me = useMe();
   const takeaway = t.kind === "takeaway";
 
@@ -250,50 +290,51 @@ function Tile({ t, now, busy, onOpen }: { t: BoardTable; now: number; busy: bool
 
   const { late } = stateOf(t, now);
   const old = fromYesterday(t, now);
-  const mine = t.waiterId === me.id;
+  const mine = isMine(t, me.id);
   const look = takeaway ? "border-[3px] border-ink bg-white" : "bg-white shadow-[var(--shadow-card)]";
   return (
-    <button
-      onClick={onOpen}
-      className={`anim-in flex min-h-[136px] min-w-0 flex-col gap-1.5 rounded p-3 text-left transition-transform active:scale-[0.98] ${look} ${
-        late ? "ring-2 ring-late" : mine ? "ring-2 ring-table" : ""
-      }`}
-    >
-      <span className="flex w-full items-start justify-between gap-2">
-        {takeaway ? (
-          <span className="flex items-center gap-1.5 text-xl leading-[1.8] font-bold whitespace-nowrap">
-            <Icon name="bag" size={22} />
-            <span className="num">{t.label}</span>
+    <div className={`anim-in flex min-h-[136px] min-w-0 flex-col rounded ${look} ${late ? "ring-2 ring-late" : mine ? "ring-2 ring-table" : ""}`}>
+      <button onClick={onOpen} className="flex min-w-0 flex-1 flex-col gap-1.5 p-3 text-left transition-transform active:scale-[0.98]">
+        <span className="flex w-full items-start justify-between gap-2">
+          {takeaway ? (
+            <span className="flex items-center gap-1.5 text-xl leading-[1.8] font-bold whitespace-nowrap">
+              <Icon name="bag" size={22} />
+              <span className="num">{t.label}</span>
+            </span>
+          ) : (
+            <span className="num digits rounded bg-table px-2 text-4xl leading-none font-bold text-ink">
+              {t.label}
+              {t.part}
+            </span>
+          )}
+          <span className={`min-w-0 truncate pt-1 text-[15px] ${mine ? "font-bold" : "text-mut"}`}>
+            {mine ? "ကိုယ့်ဟာ" : t.waiterName}
           </span>
-        ) : (
-          <span className="num digits rounded bg-table px-2 text-4xl leading-none font-bold text-ink">
-            {t.label}
-            {t.part}
-          </span>
-        )}
-        <span className={`min-w-0 truncate pt-1 text-[15px] ${mine ? "font-bold" : "text-mut"}`}>
-          {mine ? "ကိုယ့်ဟာ" : t.waiterName}
         </span>
-      </span>
-      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-        {old ? (
-          <YesterdayPill />
-        ) : (
-          <span className={`num flex items-center gap-1 text-[15px] font-semibold whitespace-nowrap ${late ? "text-late" : "text-mut"}`}>
-            <Icon name="clock" size={16} />
-            {clock(t.openedAt!, now)}
-          </span>
-        )}
-        {me.canClose && t.total > 0 && <span className="num text-[15px] font-bold whitespace-nowrap">{kyat(t.total)}</span>}
-      </span>
-      <span className="mt-auto">
-        <Pills t={t} now={now} />
-      </span>
-    </button>
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          {old ? (
+            <YesterdayPill />
+          ) : (
+            <span className={`num flex items-center gap-1 text-[15px] font-semibold whitespace-nowrap ${late ? "text-late" : "text-mut"}`}>
+              ထိုင်တာ {sat(t.openedAt!, now)}
+            </span>
+          )}
+          {me.canClose && t.total > 0 && <span className="num text-[15px] font-bold whitespace-nowrap">{kyat(t.total)}</span>}
+        </span>
+        <span className="mt-auto">
+          <Pills t={t} now={now} />
+        </span>
+      </button>
+      {canPay(t, me.canClose) && (
+        <div className="px-2 pb-2">
+          <PayButton onClick={() => onPay(t.tabId!)} />
+        </div>
+      )}
+    </div>
   );
 }
 
-function SplitTile({ parts, now, onOpen }: { parts: BoardTable[]; now: number; onOpen: (t: BoardTable) => void }) {
+function SplitTile({ parts, now, onOpen, onPay }: { parts: BoardTable[]; now: number; onOpen: (t: BoardTable) => void; onPay: (tabId: number) => void }) {
   const me = useMe();
   const anyLate = parts.some((p) => stateOf(p, now).late);
   return (
@@ -305,23 +346,25 @@ function SplitTile({ parts, now, onOpen }: { parts: BoardTable[]; now: number; o
       <div className="mt-1 flex flex-col gap-1.5">
         {parts.map((p) => {
           return (
-            <button
-              key={p.tabId}
-              onClick={() => onOpen(p)}
-              className={`flex min-h-12 min-w-0 flex-col items-start gap-1 rounded px-2 py-1.5 text-left transition-transform active:scale-[0.98] ${
-                p.waiterId === me.id ? "bg-[#fff6cf]" : "bg-canvas"
-              }`}
-            >
-              <span className="flex w-full min-w-0 items-center gap-2">
-                <span className="num digits rounded bg-table px-1.5 text-2xl leading-none font-bold whitespace-nowrap text-ink">
-                  {p.label}
-                  {p.part}
+            <div key={p.tabId} className="flex flex-col gap-1">
+              <button
+                onClick={() => onOpen(p)}
+                className={`flex min-h-12 min-w-0 flex-col items-start gap-1 rounded px-2 py-1.5 text-left transition-transform active:scale-[0.98] ${
+                  isMine(p, me.id) ? "bg-[#fff6cf]" : "bg-canvas"
+                }`}
+              >
+                <span className="flex w-full min-w-0 items-center gap-2">
+                  <span className="num digits rounded bg-table px-1.5 text-2xl leading-none font-bold whitespace-nowrap text-ink">
+                    {p.label}
+                    {p.part}
+                  </span>
+                  {me.canClose && p.total > 0 && <span className="num text-[15px] font-bold whitespace-nowrap">{kyat(p.total)}</span>}
                 </span>
-                {me.canClose && p.total > 0 && <span className="num text-[15px] font-bold whitespace-nowrap">{kyat(p.total)}</span>}
-              </span>
-              {fromYesterday(p, now) && <YesterdayPill />}
-              <Pills t={p} now={now} />
-            </button>
+                {fromYesterday(p, now) && <YesterdayPill />}
+                <Pills t={p} now={now} />
+              </button>
+              {canPay(p, me.canClose) && <PayButton onClick={() => onPay(p.tabId!)} />}
+            </div>
           );
         })}
       </div>

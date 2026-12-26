@@ -1,3 +1,4 @@
+import { waited } from "./my";
 import type { Line } from "./views";
 
 export const lineKey = (l: Line) => JSON.stringify([l.itemId, l.name, l.options, l.parcel, l.unitPrice]);
@@ -25,6 +26,17 @@ const two = (n: number) => String(n).padStart(2, "0");
 export function yangonTime(t: number) {
   const x = new Date(t + YANGON);
   return `${two(x.getUTCHours())}:${two(x.getUTCMinutes())}`;
+}
+
+// when it was ordered and how long each part took, both counted from the order. settles "we've waited an hour"
+export function lineTimes(l: Pick<Line, "status" | "station" | "createdAt" | "readyAt" | "servedAt">, now: number) {
+  const out = [`${yangonTime(l.createdAt)} က မှာတာ`];
+  if (l.status === "cancelled") return out;
+  // nobody made these, so how long they took to make means nothing
+  if (l.readyAt && l.station !== "self") out.push(`${waited(l.createdAt, l.readyAt)}နဲ့ ရပြီ`);
+  if (l.status === "served" && l.servedAt) out.push(`${waited(l.createdAt, l.servedAt)}နဲ့ ပေးပြီး`);
+  else out.push(`မှာထားတာ ${waited(l.createdAt, now)}`);
+  return out;
 }
 
 export function yangonDate(t: number) {

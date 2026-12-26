@@ -7,6 +7,8 @@ const errors: Record<string, string | ((extra: Record<string, unknown>) => strin
   no_name: "နာမည် ထည့်ပါ",
   too_long: (x) => `စာလုံး များလွန်းတယ်၊ ${x.max} လုံးအထိပဲ`,
   bad_price: "ဈေး မှားနေတယ်",
+  bad_pieces: "2 ကနေ 50 အတွင်း ထည့်ပါ",
+  uneven: "ဈေးကို ဒီအရေအတွက်နဲ့ စားလို့ မပြတ်ဘူး",
   no_price: "ဈေး ထည့်ပါ",
   empty_group: "ရွေးစရာ မပါဘူး",
   two_defaults: "တစ်ခုပဲ ရွေးရတဲ့ အုပ်စုမှာ ပုံမှန် တစ်ခုပဲ ထားပါ",

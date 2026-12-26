@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { useMe } from "@/components/me";
 import { BillLines, billOf, MethodButtons } from "@/components/bill";
 import { Icon } from "@/components/icons";
 import { StatusPill } from "@/components/status";
@@ -11,6 +13,65 @@ import { lineKey } from "@/lib/lines";
 import { act, ActError } from "@/lib/live";
 import { kyat, tableName } from "@/lib/my";
 import type { Line, PayMethod, TabView } from "@/lib/views";
+import { UsedCount } from "./used";
+
+// closing a bill, from the order screen and from the pay button on the tables screen
+export function usePay(onPaid: () => void) {
+  const me = useMe();
+  const router = useRouter();
+  const { toast } = useFeedback();
+  const [closing, setClosing] = useState(false);
+
+  async function pay(tab: Pick<TabView, "tabId" | "label" | "kind">, m: PayMethod | null, total: number) {
+    if (closing) return;
+    const { tabId } = tab;
+    const name = tableName(tab.label, tab.kind);
+    setClosing(true);
+    try {
+      await act({ type: "close", tabId, methodId: m?.id ?? null, expect: total });
+      toast(m ? `${name} ပိတ်ပြီးပြီ · ${m.name} ${kyat(total)}` : `${name} ပိတ်ပြီးပြီ`, {
+        sound: "ok",
+        // an empty table let go needs no undo, and only people who close can reopen
+        action:
+          m && me.canClose
+            ? {
+                label: "ပြန်ဖွင့်",
+                run: () =>
+                  act({ type: "reopen", tabId })
+                    .then(() => {
+                      toast(`${name} ပြန်ဖွင့်ပြီးပြီ`, { kind: "info" });
+                      router.push(`/tab/${tabId}`);
+                    })
+                    .catch((e) => toast(reopenError(e), { kind: "alert" })),
+              }
+            : undefined,
+      });
+      onPaid();
+    } catch (e) {
+      toast(closeError(e), { kind: "alert" });
+    } finally {
+      setClosing(false);
+    }
+  }
+  return { pay, closing };
+}
+
+function closeError(e: unknown) {
+  switch (e instanceof ActError ? e.code : null) {
+    case "bill_changed":
+      return "ဘီလ် ပြောင်းသွားတယ်။ ကြည့်ပြီး ပြန်နှိပ်ပါ";
+    case "not_done":
+      return "မပေးရသေးတာ ကျန်သေးတယ်";
+    case "not_allowed":
+      return "စားပွဲ ပိတ်ခွင့် မရှိဘူး";
+    case "tab_closed":
+      return "ဒီစားပွဲ ပိတ်ပြီးသားပါ";
+    case "bad_method":
+      return "ဒီနည်းနဲ့ ရှင်းလို့ မရတော့ဘူး။ တခြားနည်း ရွေးပါ";
+    default:
+      return "မပိတ်ရသေးဘူး။ ပြန်နှိပ်ပါ";
+  }
+}
 
 // notes people actually hand over, so the cashier doesn't type
 function likelyNotes(total: number) {
@@ -55,8 +116,10 @@ export function PaySheet({
   // their own take off or yes to a cancel adds the new total here, anything else moving the bill does not
   const [seen, setSeen] = useState([total]);
   const [off, setOff] = useState<Line | null>(null);
+  const [counting, setCounting] = useState(false);
   // a second tap in the same moment would get past the busy flag, which is only set after render
   const sent = useRef(false);
+  const byPiece = tab.lines.filter((l) => l.pieces > 0 && l.status === "served" && l.qty + l.unused > 0);
   const waiting = tab.lines.filter((l) => l.status === "queued" || l.status === "ready").length;
   const given = typed ? Number(typed) : pick?.kind === "exact" ? total : pick ? pick.n : counted > 0 ? counted : null;
   const change = given !== null ? given - total : null;
@@ -93,6 +156,14 @@ export function PaySheet({
       {/* side by side on a tablet, so a long bill never pushes the pay buttons off the screen */}
       <div className="md:grid md:grid-cols-2 md:items-start md:gap-6">
         <div>
+          {byPiece.length > 0 && (
+            <div className="mb-3 rounded border-2 border-ink px-3 py-2">
+              <p className="leading-[1.8] font-bold">သုံးတာ အရင်ရေပါ၊ ပြီးမှ ငွေရှင်းပါ</p>
+              {byPiece.map((l) => (
+                <UsedCount key={l.id} l={l} name onBusy={setCounting} onCount={(n) => !moved && setSeen([total, total - l.unitPrice * (l.qty - n)])} />
+              ))}
+            </div>
+          )}
           <BillLines lines={tab.lines} onPick={canAnswer ? setOff : undefined} />
           {canAnswer && tab.lines.some((l) => l.status === "served" && l.qty > 0) && (
             <p className="mt-1 text-[13px] leading-[1.8] text-mut">ဘီလ်ကနေ ဖယ်ချင်ရင် အမယ်ကို နှိပ်ပါ</p>
@@ -146,7 +217,7 @@ export function PaySheet({
             <div className="mt-4">
               <button
                 onClick={() => pay(null)}
-                disabled={busy}
+                disabled={busy || counting}
                 className="flex min-h-16 w-full items-center justify-center gap-2.5 rounded bg-brand px-4 text-xl font-bold text-white active:scale-[0.98] disabled:bg-line disabled:text-faint"
               >
                 <Icon name={busy ? "hourglass" : "checkCircle"} size={24} />
@@ -271,7 +342,7 @@ export function PaySheet({
               <div className={`mt-4 bg-white ${method ? "sticky -bottom-5 pt-3 pb-5 max-md:-mx-5 max-md:border-t max-md:border-line max-md:px-5 md:bottom-0 md:pt-0 md:pb-0" : ""}`}>
                 <button
                   onClick={() => method && pay(method)}
-                  disabled={!method || busy || moved || (change !== null && change < 0)}
+                  disabled={!method || busy || counting || moved || (change !== null && change < 0)}
                   className="flex min-h-16 w-full items-center justify-center gap-2.5 rounded bg-brand px-4 text-xl font-bold text-white transition-transform active:scale-[0.98] disabled:bg-line disabled:text-faint"
                 >
                   <Icon name={busy ? "hourglass" : "checkCircle"} size={24} />

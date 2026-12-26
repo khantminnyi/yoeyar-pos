@@ -75,32 +75,48 @@ export function useSoundOn() {
 
 export type Sound = "new" | "alert" | "ready" | "ok" | "sent" | "nudge";
 
-// each sound is a few short notes: [frequency, start offset in seconds]
+// each sound is a few notes: [frequency, start offset in seconds]. they have to be told apart from across
+// a noisy shop: new is a doorbell, ready climbs, sent is one quick swoop, alert is low and rough
 const tunes: Record<Sound, [number, number][]> = {
-  new: [[784, 0], [1175, 0.2], [784, 0.7], [1175, 0.9]],
-  nudge: [[784, 0], [1175, 0.2]],
-  ready: [[784, 0], [988, 0.12], [1319, 0.24]],
+  new: [[1175, 0], [880, 0.3], [1175, 0.9], [880, 1.2], [1175, 1.8], [880, 2.1]],
+  nudge: [[1175, 0], [880, 0.3]],
+  ready: [[784, 0], [988, 0.15], [1319, 0.3], [784, 0.9], [988, 1.05], [1319, 1.2]],
   ok: [[1047, 0], [1568, 0.09]],
-  sent: [[660, 0], [990, 0.07]],
-  // low and rough on purpose, nothing like the bright new order ding
-  alert: [[330, 0], [220, 0.28], [330, 0.56], [220, 0.84]],
+  sent: [[523, 0], [784, 0.12], [1047, 0.24]],
+  alert: [[330, 0], [220, 0.3], [330, 0.6], [220, 0.9], [330, 1.2], [220, 1.5]],
 };
 
-const level: Record<Sound, number> = { new: 0.9, nudge: 0.35, ready: 0.4, ok: 0.22, sent: 0.22, alert: 0.45 };
+const level: Record<Sound, number> = { new: 1, nudge: 0.7, ready: 1, ok: 0.35, sent: 0.6, alert: 0.8 };
+const length: Record<Sound, number> = { new: 0.7, nudge: 0.7, ready: 0.55, ok: 0.2, sent: 0.3, alert: 0.28 };
+const wave: Record<Sound, OscillatorType> = { new: "triangle", nudge: "triangle", ready: "triangle", ok: "sine", sent: "triangle", alert: "square" };
+
+// tablet speakers are tiny. squeezing the peaks lets everything else go up without crackling
+let out: { c: AudioContext; to: AudioNode } | null = null;
+function speaker(c: AudioContext) {
+  if (out?.c === c) return out.to;
+  const squeeze = c.createDynamicsCompressor();
+  squeeze.threshold.value = -20;
+  squeeze.ratio.value = 12;
+  squeeze.attack.value = 0.002;
+  squeeze.connect(c.destination);
+  out = { c, to: squeeze };
+  return squeeze;
+}
 
 function play(c: AudioContext, kind: Sound) {
-  const long = kind === "new" || kind === "nudge" || kind === "alert";
-  const len = kind === "alert" ? 0.26 : long ? 0.4 : 0.18;
-  for (const [f, at] of tunes[kind]) {
+  const len = length[kind];
+  // a second note an octave up carries further than the same one louder
+  const notes = tunes[kind].flatMap(([f, at]) => (kind === "alert" ? [[f, at, 1]] : [[f, at, 1], [f * 2, at, 0.5]]));
+  for (const [f, at, part] of notes) {
     const o = c.createOscillator();
     const g = c.createGain();
     const t = c.currentTime + at;
-    o.type = kind === "alert" ? "square" : long ? "triangle" : "sine";
+    o.type = wave[kind];
     o.frequency.value = f;
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(level[kind], t + 0.02);
+    g.gain.exponentialRampToValueAtTime(level[kind] * part, t + 0.02);
     g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-    o.connect(g).connect(c.destination);
+    o.connect(g).connect(speaker(c));
     o.start(t);
     o.stop(t + len + 0.02);
   }
@@ -108,7 +124,7 @@ function play(c: AudioContext, kind: Sound) {
 
 export function chime(kind: Sound = "new") {
   // chrome refuses to buzz before the first touch and grumbles about it in the console
-  if ((kind === "ready" || kind === "alert") && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(kind === "ready" ? [120, 80, 120] : 300);
+  if ((kind === "ready" || kind === "alert") && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(kind === "ready" ? [250, 100, 250, 100, 400] : 500);
   const c = ctx;
   if (!c) return;
   if (c.state === "running") return play(c, kind);

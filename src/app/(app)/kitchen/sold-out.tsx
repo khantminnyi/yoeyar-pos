@@ -16,8 +16,8 @@ export function SoldOut({ station, onClose }: { station: "food" | "drink"; onClo
   const [cat, setCat] = useState<number | "out" | null>(null);
   const [busy, setBusy] = useState<Set<string>>(new Set());
 
-  const all = data?.items.filter((i) => i.station === station) ?? [];
-  const cats = data?.categories.filter((c) => c.station === station && all.some((i) => i.categoryId === c.id)) ?? [];
+  const all = data?.items.filter((i) => i.counter === station) ?? [];
+  const cats = data?.categories.filter((c) => all.some((i) => i.categoryId === c.id)) ?? [];
   const outCount = all.filter(anyOut).length;
   const q = query.trim().toLowerCase();
   const items = all.filter(

@@ -6,7 +6,7 @@ import { Icon } from "./icons";
 import { useMe } from "./me";
 import { act, toLogin, useNow } from "@/lib/live";
 import { useEscape } from "./sheet";
-import { LATE, minutes, tableName, waited } from "@/lib/my";
+import { isMine, LATE, minutes, tableName, waited } from "@/lib/my";
 import type { Decision, ReadyLine } from "@/lib/views";
 import { useFeedback } from "./toast";
 import { Chips } from "./chips";
@@ -26,7 +26,8 @@ function useAlerts(ready: ReadyLine[] | undefined, decided: Decision[] | undefin
       told.ready = new Set(ready.map((r) => r.id));
       return;
     }
-    const fresh = ready.filter((r) => !told.ready!.has(r.id) && r.waiterId === me.id);
+    // samosas you just sent yourself aren't news, the list shows them
+    const fresh = ready.filter((r) => !told.ready!.has(r.id) && isMine(r, me.id) && !(r.station === "self" && r.sentBy === me.id));
     for (const r of ready) told.ready.add(r.id);
     if (fresh.length === 1) toast(`${tableName(fresh[0].tableLabel, fresh[0].tableKind)} · ${fresh[0].name} ရပြီ`, { icon: "cloche", sound: "ready" });
     else if (fresh.length > 1) toast(`ကိုယ့်စားပွဲက ${fresh.length} ခု ရပြီ`, { icon: "cloche", sound: "ready" });
@@ -48,7 +49,7 @@ function useAlerts(ready: ReadyLine[] | undefined, decided: Decision[] | undefin
   }, [decided, toast]);
 }
 
-type Group = { key: string; label: string; kind: "table" | "takeaway"; waiterId: number | null; waiterName: string | null; lines: ReadyLine[]; oldest: number };
+type Group = { key: string; label: string; kind: "table" | "takeaway"; mine: boolean; waiterName: string | null; lines: ReadyLine[]; oldest: number };
 
 // one trip per table: every ready line of a table together, own tables first, longest waiting first
 function groupByTable(list: ReadyLine[], myId: number, now: number): Group[] {
@@ -62,10 +63,10 @@ function groupByTable(list: ReadyLine[], myId: number, now: number): Group[] {
       g.lines.push(r);
       g.oldest = Math.min(g.oldest, at);
     } else {
-      map.set(key, { key, label: r.tableLabel, kind: r.tableKind, waiterId: r.waiterId, waiterName: r.waiterName, lines: [r], oldest: at });
+      map.set(key, { key, label: r.tableLabel, kind: r.tableKind, mine: isMine(r, myId), waiterName: r.waiterName, lines: [r], oldest: at });
     }
   }
-  return [...map.values()].sort((x, y) => Number(y.waiterId === myId) - Number(x.waiterId === myId) || x.oldest - y.oldest);
+  return [...map.values()].sort((x, y) => Number(y.mine) - Number(x.mine) || x.oldest - y.oldest);
 }
 
 export function ReadyColumn({
@@ -86,8 +87,10 @@ export function ReadyColumn({
   useAlerts(ready, decided);
   const list = ready ?? [];
   const groups = groupByTable(list, me.id, now);
-  const mineCount = list.filter((r) => r.waiterId === me.id).length;
-  const firstOther = groups.findIndex((g) => g.waiterId !== me.id);
+  const mineCount = list.filter((r) => isMine(r, me.id)).length;
+  // the cashier and owner have no tables of their own, one plain list does for them
+  const split = me.role === "waiter";
+  const firstOther = groups.findIndex((g) => !g.mine);
 
   async function undo(ids: string[]) {
     const res = await Promise.allSettled(ids.map((lineId) => act({ type: "unserve", lineId })));
@@ -126,9 +129,17 @@ export function ReadyColumn({
       )}
       {groups.map((g, i) => (
         <div key={g.key}>
-          {i === 0 && g.waiterId === me.id && <p className="px-4 pt-3 pb-1 text-[15px] font-semibold text-mut">ကိုယ့်စားပွဲ</p>}
-          {i === firstOther && <p className="px-4 pt-4 pb-1 text-[15px] font-semibold text-mut">တခြားသူ့စားပွဲ</p>}
-          <ReadyGroup g={g} now={now} mine={g.waiterId === me.id} busy={busy} missed={missed} onServe={serve} />
+          {split && i === 0 && g.mine && (
+            <p className="flex items-center justify-between bg-table px-4 py-1.5 text-lg leading-[1.8] font-bold">
+              ကိုယ့်စားပွဲ <span className="num">{mineCount}</span>
+            </p>
+          )}
+          {split && i === firstOther && (
+            <p className={`flex items-center justify-between bg-line px-4 text-[15px] leading-[1.8] font-semibold text-mut ${i > 0 ? "mt-5" : ""}`}>
+              တခြားသူ့စားပွဲ <span className="num">{list.length - mineCount}</span>
+            </p>
+          )}
+          <ReadyGroup g={g} now={now} mine={g.mine || !split} named={!g.mine} busy={busy} missed={missed} onServe={serve} />
         </div>
       ))}
     </>
@@ -259,6 +270,7 @@ function ReadyGroup({
   g,
   now,
   mine,
+  named,
   busy,
   missed,
   onServe,
@@ -266,6 +278,7 @@ function ReadyGroup({
   g: Group;
   now: number;
   mine: boolean;
+  named: boolean;
   busy: string[];
   missed: string[];
   onServe: (lines: ReadyLine[], where: string) => void;
@@ -279,8 +292,8 @@ function ReadyGroup({
 
   return (
     <div
-      className={`anim-in mx-2.5 mt-2 overflow-clip rounded bg-white shadow-[var(--shadow-card)] ${
-        late ? "ring-2 ring-late" : mine ? "" : "opacity-90"
+      className={`anim-in mx-2.5 mt-2 overflow-clip rounded ${mine ? "border-l-[6px] border-table bg-white shadow-[var(--shadow-card)]" : "border border-line bg-canvas"} ${
+        late && mine ? "ring-2 ring-late" : ""
       }`}
     >
       <div className="flex items-start gap-3 p-2.5">
@@ -289,7 +302,7 @@ function ReadyGroup({
           {one ? <LineText r={g.lines[0]} failed={missed.includes(g.lines[0].id)} /> : null}
           {!one && <div className="text-[17px] leading-[1.8] font-semibold">{g.lines.length} ခု ရပြီ</div>}
           <div className="flex flex-wrap items-center gap-x-1.5 text-[15px] leading-[1.8] text-mut">
-            {!mine && g.waiterName && <span className="truncate text-ink">{g.waiterName} ·</span>}
+            {named && g.waiterName && <span className="truncate text-ink">{g.waiterName} ·</span>}
             <span className={`flex items-center gap-1 whitespace-nowrap ${late ? "font-bold text-late" : ""}`}>
               <Icon name="clock" size={15} />
               {waited(now - mins * 60_000, now)}
@@ -356,6 +369,9 @@ function LineText({ r, failed }: { r: ReadyLine; failed: boolean }) {
       <div className="text-[17px] leading-[1.8] font-semibold">
         {r.name} <span className="num text-mut">×{r.qty}</span>
       </div>
+      {r.station === "self" && (
+        <span className="mr-1 inline-block rounded-sm border border-ink px-1.5 text-[14px] leading-[1.8] font-semibold whitespace-nowrap">ကိုယ်တိုင်ယူ</span>
+      )}
       <Chips options={r.options} note={r.note} parcel={r.parcel} />
       {r.pendingCancel > 0 && (
         <div className="mt-1 flex items-center gap-1 text-[15px] font-semibold text-cancel">

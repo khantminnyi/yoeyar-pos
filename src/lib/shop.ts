@@ -4,6 +4,12 @@ import { dayStart } from "./my";
 export { dayStart } from "./my";
 
 export type Station = "food" | "drink";
+// self = no counter, the waiter grabs it on the way (samosa, cigarettes)
+export type Goes = Station | "self";
+
+// where an item goes, and which counter may say it ran out (self ones have none, so the category's)
+export const GOES = "coalesce(i.station, case when c.self = 1 then 'self' else c.station end)";
+export const COUNTER = "coalesce(nullif(i.station, 'self'), c.station)";
 export type LineStatus = "queued" | "ready" | "served" | "cancelled";
 export type PickedOption = { group: string; name: string; price: number; isDefault?: boolean };
 
@@ -74,7 +80,7 @@ export function sendRound(d: DB, tabId: number, waiterId: number, lines: NewLine
       if (new Set(l.optionIds).size !== l.optionIds.length) throw new ShopError("dup_option", "same choice twice");
       const item = one(
         d,
-        `select i.id, i.name, i.price, i.parcel_extra, i.sold_out, c.station from items i
+        `select i.id, i.name, i.price, i.parcel_extra, i.sold_out, i.pieces, ${GOES} station from items i
          join categories c on c.id = i.category_id where i.id = ? and i.active = 1`,
         l.itemId,
       );
@@ -110,29 +116,36 @@ export function sendRound(d: DB, tabId: number, waiterId: number, lines: NewLine
       if (unanswered) throw new ShopError("option_missing", "pick one", unanswered.name as string);
       // parcel can cost more (cup, bag), so the extra is part of the line's price
       const unit = (item.price as number) + picked.reduce((s, o) => s + o.price, 0) + (l.parcel ? (item.parcel_extra as number) : 0);
-      return { l, item, picked, unit };
+      // 1 serving of 4 goes on the bill as 4 at a quarter of the price, so what comes back can just come off
+      const pieces = item.pieces as number;
+      return { l, item, picked, unit: pieces ? Math.round(unit / pieces) : unit, qty: pieces ? l.qty * pieces : l.qty, pieces };
     });
     if (soldOut.length) throw new ShopError("sold_out", "sold out", soldOut);
 
     const round = ((one(d, "select max(round) r from lines where tab_id = ?", tabId)!.r as number | null) ?? 0) + 1;
     for (const p of prepared) {
+      // nobody has to make these, so they're ready to take the moment they're sent
+      const self = p.item.station === "self";
       run(
         d,
-        `insert into lines (id, tab_id, round, item_id, name, station, qty, unit_price, options, note, parcel, waiter_id, created_at)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `insert into lines (id, tab_id, round, item_id, name, station, qty, unit_price, options, note, parcel, waiter_id, created_at, pieces, status, ready_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         p.l.id,
         tabId,
         round,
         p.item.id as number,
         p.item.name as string,
         p.item.station as string,
-        p.l.qty,
+        p.qty,
         p.unit,
         JSON.stringify(p.picked),
         p.l.note?.trim() || null,
         p.l.parcel ? 1 : 0,
         waiterId,
         now,
+        p.pieces,
+        self ? "ready" : "queued",
+        self ? now : null,
       );
     }
     return { round, added: prepared.length };
@@ -166,7 +179,8 @@ export function markReadyOne(d: DB, lineId: string, by: number | null = null, no
     const l = line(d, lineId);
     if (l.status !== "queued") throw new ShopError("bad_state", "not waiting");
     // one left, or one plus a cup they may not want: the whole line goes, the cancel still waits on it
-    if (liveQty(d, lineId) - pendingQty(d, lineId) < 2) {
+    // and nobody hands out a plate of samosas one at a time
+    if (l.pieces || liveQty(d, lineId) - pendingQty(d, lineId) < 2) {
       run(d, "update lines set status = 'ready', ready_at = ?, ready_by = ? where id = ?", now, by, lineId);
       return lineId;
     }
@@ -302,11 +316,46 @@ export function undoTakeOff(d: DB, cancelId: number, by: number, now = Date.now(
   });
 }
 
-export type BillEvent = "off" | "off_undone" | "reopen" | "method" | "cancelled" | "empty" | "float";
+// what the waiter sees on the bill for pieces that went back
+export const UNUSED = "မသုံးလို့ ပြန်ယူတယ်";
+
+// how many of the cigarettes or samosas they really had. can be counted again until the bill is paid,
+// each count replaces the one before
+export function countUsed(d: DB, lineId: string, used: number, by: number, now = Date.now()) {
+  return tx(d, () => {
+    const l = line(d, lineId);
+    if (!l.pieces) throw new ShopError("bad_state", "not counted by the piece");
+    if (l.status !== "served") throw new ShopError("bad_state", "not served");
+    if (!isOpenTab(d, l.tab_id as number)) throw new ShopError("tab_closed", "table is not open");
+    const before = liveQty(d, lineId);
+    const back = one(d, "select coalesce(sum(qty), 0) q from cancels where line_id = ? and status = 'accepted' and why = ?", lineId, UNUSED)!.q as number;
+    const out = before + back;
+    if (!Number.isInteger(used) || used < 0 || used > out) throw new ShopError("bad_qty", "more than went out", out);
+    if (used === before) return;
+    run(d, "update cancels set status = 'refused' where line_id = ? and status = 'accepted' and why = ?", lineId, UNUSED);
+    if (used < out)
+      run(
+        d,
+        "insert into cancels (line_id, qty, status, asked_by, asked_at, decided_by, decided_at, why) values (?, ?, 'accepted', ?, ?, ?, ?, ?)",
+        lineId,
+        out - used,
+        by,
+        now,
+        by,
+        now,
+        UNUSED,
+      );
+    // tapping minus three times is one count, only the last one is worth keeping
+    run(d, "delete from bill_log where what = 'counted' and line_id = ? and by = ? and at > ?", lineId, by, now - 60_000);
+    logBill(d, "counted", l.tab_id as number, by, (l.unit_price as number) * (out - used), `${l.name} ${out} → ${used}`, now, lineId);
+  });
+}
+
+export type BillEvent = "counted" | "off" | "off_undone" | "reopen" | "method" | "cancelled" | "empty" | "float";
 
 // anything that changes money after the fact lands here, the owner reads it in the day view
-export function logBill(d: DB, what: BillEvent, tabId: number | null, by: number, amount: number, detail: string | null, now: number) {
-  run(d, "insert into bill_log (at, by, what, tab_id, amount, detail) values (?, ?, ?, ?, ?, ?)", now, by, what, tabId, amount, detail);
+export function logBill(d: DB, what: BillEvent, tabId: number | null, by: number, amount: number, detail: string | null, now: number, lineId: string | null = null) {
+  run(d, "insert into bill_log (at, by, what, tab_id, amount, detail, line_id) values (?, ?, ?, ?, ?, ?, ?)", now, by, what, tabId, amount, detail, lineId);
 }
 
 function isOpenTab(d: DB, tabId: number) {
@@ -321,8 +370,16 @@ export function askCancel(d: DB, lineId: string, qty: number, by: number, now = 
     const left = liveQty(d, lineId) - pendingQty(d, lineId);
     if (!Number.isInteger(qty) || qty < 1 || qty > left) throw new ShopError("bad_qty", "bad quantity");
     const r = run(d, "insert into cancels (line_id, qty, asked_by, asked_at) values (?, ?, ?, ?)", lineId, qty, by, now);
-    return Number(r.lastInsertRowid);
+    const id = Number(r.lastInsertRowid);
+    // no counter to ask
+    if (l.station === "self") acceptCancel(d, id, lineId, by, now);
+    return id;
   });
+}
+
+function acceptCancel(d: DB, cancelId: number, lineId: string, by: number, now: number) {
+  run(d, "update cancels set status = 'accepted', decided_by = ?, decided_at = ? where id = ?", by, now, cancelId);
+  if (liveQty(d, lineId) <= 0) run(d, "update lines set status = 'cancelled' where id = ?", lineId);
 }
 
 export function decideCancel(d: DB, cancelId: number, accept: boolean, by: number, now = Date.now()) {
@@ -333,15 +390,13 @@ export function decideCancel(d: DB, cancelId: number, accept: boolean, by: numbe
     // once it has gone out to the table it can't come off here, that's the cashier's call
     const l = line(d, c.line_id as string);
     if (l.status !== "queued" && l.status !== "ready") accept = false;
-    run(d, "update cancels set status = ?, decided_by = ?, decided_at = ? where id = ?", accept ? "accepted" : "refused", by, now, cancelId);
+    if (accept) acceptCancel(d, cancelId, c.line_id as string, by, now);
+    else run(d, "update cancels set status = 'refused', decided_by = ?, decided_at = ? where id = ?", by, now, cancelId);
     // the kitchen answers these. when the till does it instead the owner should see it, food that
     // was made and paid for could disappear this way
     const role = one(d, "select role from staff where id = ?", by)?.role;
     if (accept && (role === "cashier" || role === "owner"))
       logBill(d, "cancelled", l.tab_id as number, by, (l.unit_price as number) * (c.qty as number), `${l.name} ×${c.qty}`, now);
-    if (accept && liveQty(d, c.line_id as string) <= 0) {
-      run(d, "update lines set status = 'cancelled' where id = ?", c.line_id as string);
-    }
   });
 }
 
@@ -515,23 +570,23 @@ export function changePayMethod(d: DB, tabId: number, methodId: number, by: numb
 }
 
 export function stationOfLine(d: DB, lineId: string) {
-  return line(d, lineId).station as Station;
+  return line(d, lineId).station as Goes;
 }
 
 export function stationOfCancel(d: DB, cancelId: number) {
   const r = one(d, "select l.station from cancels c join lines l on l.id = c.line_id where c.id = ?", cancelId);
   if (!r) throw new ShopError("no_cancel", "not found");
-  return r.station as Station;
+  return r.station as Goes;
 }
 
 export function stationOfItem(d: DB, itemId: number) {
-  const r = one(d, "select c.station from items i join categories c on c.id = i.category_id where i.id = ?", itemId);
+  const r = one(d, `select ${COUNTER} station from items i join categories c on c.id = i.category_id where i.id = ?`, itemId);
   if (!r) throw new ShopError("no_item", "item not found");
   return r.station as Station;
 }
 
 export function stationOfOption(d: DB, optionId: number) {
-  const r = one(d, "select c.station from options o join option_groups g on g.id = o.group_id join items i on i.id = g.item_id join categories c on c.id = i.category_id where o.id = ?", optionId);
+  const r = one(d, `select ${COUNTER} station from options o join option_groups g on g.id = o.group_id join items i on i.id = g.item_id join categories c on c.id = i.category_id where o.id = ?`, optionId);
   if (!r) throw new ShopError("no_option", "option not found");
   return r.station as Station;
 }

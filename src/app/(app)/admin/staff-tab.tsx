@@ -24,7 +24,7 @@ export function StaffTab({ data }: { data: AdminView }) {
         {data.staff.map((s) => (
           <button
             key={s.id}
-            onClick={() => setEditing({ start: { id: s.id, name: s.name, role: s.role, active: s.active, canClose: s.canClose }, current: s.pin })}
+            onClick={() => setEditing({ start: { id: s.id, name: s.name, role: s.role, active: s.active, canClose: s.canClose, tableIds: s.tableIds }, current: s.pin })}
             className={`flex min-h-12 items-center gap-3 rounded border border-line bg-white px-4 py-2.5 text-left transition-transform active:scale-[0.98] ${s.active ? "" : "opacity-55"}`}
           >
             <Icon name="user" size={20} className="shrink-0 text-mut" />
@@ -36,23 +36,25 @@ export function StaffTab({ data }: { data: AdminView }) {
             <Icon name="edit" size={16} className="shrink-0 text-mut" />
           </button>
         ))}
-        <button onClick={() => setEditing({ start: { name: "", role: "waiter", active: true, canClose: false } })} className={`${btn} border-dashed py-2.5`}>
+        <button onClick={() => setEditing({ start: { name: "", role: "waiter", active: true, canClose: false, tableIds: [] } })} className={`${btn} border-dashed py-2.5`}>
           <Icon name="plus" size={16} />
           ဝန်ထမ်းအသစ်
         </button>
       </div>
-      {editing && <StaffSheet key={editing.start.id ?? "new"} start={editing.start} current={editing.current} me={data.meId} lastOwner={owners <= 1} onClose={() => setEditing(null)} />}
+      {editing && <StaffSheet tables={data.tables} key={editing.start.id ?? "new"} start={editing.start} current={editing.current} me={data.meId} lastOwner={owners <= 1} onClose={() => setEditing(null)} />}
     </div>
   );
 }
 
 function StaffSheet({
+  tables,
   start,
   current,
   me,
   lastOwner,
   onClose,
 }: {
+  tables: AdminView["tables"];
   start: EditStaff;
   current?: string;
   me: number;
@@ -67,7 +69,8 @@ function StaffSheet({
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
-  const changed = s.name !== start.name || s.role !== start.role || s.canClose !== start.canClose || pin !== "";
+  const mine = s.tableIds ?? [];
+  const changed = mine.join() !== (start.tableIds ?? []).join() || s.name !== start.name || s.role !== start.role || s.canClose !== start.canClose || pin !== "";
   const self = start.id === me;
   const isOwner = start.role === "owner" && start.active;
   const cantLeave = self || (isOwner && lastOwner);
@@ -144,6 +147,36 @@ function StaffSheet({
           {start.id && !current && <span className="mt-1 block text-[14px] leading-[1.8] text-mut">{noPins}</span>}
           {err?.field === "pin" && <FieldError text={err.text} />}
         </label>
+        {s.role === "waiter" && (
+          <div>
+            <div className="mb-1 flex min-h-12 flex-wrap items-center justify-between gap-2">
+              <span className="text-[14px] text-mut">သူ့စားပွဲတွေ</span>
+              {mine.length > 0 && (
+                <button onClick={() => setS({ ...s, tableIds: [] })} className={btn}>
+                  <Icon name="x" size={16} />
+                  ရွေးတာ ဖြုတ်မယ်
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(52px,1fr))] gap-1.5">
+              {tables.map((t) => {
+                const on = mine.includes(t.id);
+                return (
+                  <button
+                    key={t.id}
+                    aria-pressed={on}
+                    // kept in table order, so taking one off and putting it back isn't a change
+                    onClick={() => setS({ ...s, tableIds: tables.filter((x) => (x.id === t.id ? !on : mine.includes(x.id))).map((x) => x.id) })}
+                    className={`num min-h-12 rounded border text-lg font-bold ${on ? "border-ink bg-ink text-white" : "border-line2 bg-white"}`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1 text-[14px] leading-[1.8] text-mut">မရွေးထားရင် စားပွဲ အကုန်မြင်ရမယ်</p>
+          </div>
+        )}
         {s.role !== "owner" && (
           <div>
             <button onClick={() => setS({ ...s, canClose: !s.canClose })} className={`${btn} ${pick(s.canClose)}`}>

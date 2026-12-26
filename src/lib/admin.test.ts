@@ -267,7 +267,7 @@ describe("deleting", () => {
     expect([count("items"), count("option_groups"), count("options")]).toEqual([0, 0, 0]);
     expect(admin.view(d)).toEqual({ ...was, items: [], categories: [] });
     const categoryId = admin.saveCategory(d, { name: "new", station: "food" });
-    expect(admin.saveItem(d, { categoryId, name: "a", price: 1, parcelExtra: 0, popular: false, active: true, groups: [] })).toBeGreaterThan(top);
+    expect(admin.saveItem(d, { categoryId, name: "a", price: 1, parcelExtra: 0, popular: false, active: true, station: null, pieces: 0, groups: [] })).toBeGreaterThan(top);
   });
 
   it("leaves a real copy with the old menu in it", () => {

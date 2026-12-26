@@ -8,13 +8,13 @@ import { useMe } from "@/components/me";
 import { Offline } from "@/components/offline";
 import { ReadyColumn, TableBadge } from "@/components/ready-column";
 import { useFeedback } from "@/components/toast";
-import { addLine, type Draft, draftOut, itemOut, matchOptions, parseSaved, repeatInto, setQty, stringifySaved, sweepDrafts, unitPrice } from "@/lib/draft";
+import { addLine, type Draft, draftOut, itemOut, matchOptions, parseSaved, repeatInto, servings, setQty, stringifySaved, sweepDrafts, unitPrice } from "@/lib/draft";
 import { act, ActError, newId, useClient, useLive, useNow } from "@/lib/live";
-import { clock, kyat, LATE, minutes, tableName } from "@/lib/my";
+import { kyat, LATE, minutes, sat, tableName } from "@/lib/my";
 import type { Decision, Line, Menu, MenuItem, PayMethod, ReadyLine, TabView } from "@/lib/views";
 import { DraftRow, HeadBtn, RoundHead, SentLine } from "./lines";
 import { CategoryStrip, ItemGrid, POPULAR } from "./menu";
-import { PaySheet, reopenError } from "./pay";
+import { PaySheet, usePay } from "./pay";
 import { Picker, type Picked } from "./picker";
 import { CancelSheet, NoteSheet, QtySheet } from "./sheets";
 import { TablePick, type Moved } from "./table-pick";
@@ -71,7 +71,7 @@ function Order({ tabId }: { tabId: number }) {
   const [sending, setSending] = useState(false);
   const [inflight, setInflight] = useState(noIds);
   const [paying, setPaying] = useState(false);
-  const [closing, setClosing] = useState(false);
+  const { pay, closing } = usePay(() => router.replace("/tables"));
   const [problem, setProblem] = useState<string | null>(null);
   // narrow screens show the menu or the order, never both
   const [wantOrder, setShowOrder] = useState(false);
@@ -140,7 +140,7 @@ function Order({ tabId }: { tabId: number }) {
   const parcelByDefault = tab?.kind === "takeaway";
   const items = new Map(menu?.items.map((i) => [i.id, i]) ?? []);
   const shown = menu?.items.filter((i) => (cat === POPULAR ? i.popular : i.categoryId === cat)) ?? [];
-  const notesFor = (item: MenuItem) => menu?.notes.filter((n) => n.station === item.station).map((n) => n.text) ?? [];
+  const notesFor = (item: MenuItem) => menu?.notes.filter((n) => n.station === item.counter).map((n) => n.text) ?? [];
   const draftCount = draft.reduce((s, d) => s + d.qty, 0);
 
   const perItem = new Map<number, number>();
@@ -266,57 +266,6 @@ function Order({ tabId }: { tabId: number }) {
     }
   }
 
-  async function pay(m: PayMethod | null, total: number) {
-    if (!tab || closing) return;
-    const name = tableName(tab.label, tab.kind);
-    setClosing(true);
-    try {
-      await act({
-        type: "close",
-        tabId,
-        methodId: m?.id ?? null,
-        expect: total,
-      });
-      setPaying(false);
-      toast(m ? `${name} ပိတ်ပြီးပြီ · ${m.name} ${kyat(total)}` : `${name} ပိတ်ပြီးပြီ`, {
-        sound: "ok",
-        // an empty table let go needs no undo, and only people who close can reopen
-        action:
-          m && me.canClose
-            ? {
-                label: "ပြန်ဖွင့်",
-                run: () =>
-                  act({ type: "reopen", tabId })
-                    .then(() => {
-                      toast(`${name} ပြန်ဖွင့်ပြီးပြီ`, { kind: "info" });
-                      router.push(`/tab/${tabId}`);
-                    })
-                    .catch((e) => toast(reopenError(e), { kind: "alert" })),
-              }
-            : undefined,
-      });
-      router.replace("/tables");
-    } catch (e) {
-      const code = e instanceof ActError ? e.code : null;
-      toast(
-        code === "bill_changed"
-          ? "ဘီလ် ပြောင်းသွားတယ်။ ကြည့်ပြီး ပြန်နှိပ်ပါ"
-          : code === "not_done"
-            ? "မပေးရသေးတာ ကျန်သေးတယ်"
-            : code === "not_allowed"
-              ? "စားပွဲ ပိတ်ခွင့် မရှိဘူး"
-              : code === "tab_closed"
-                ? "ဒီစားပွဲ ပိတ်ပြီးသားပါ"
-                : code === "bad_method"
-                  ? "ဒီနည်းနဲ့ ရှင်းလို့ မရတော့ဘူး။ တခြားနည်း ရွေးပါ"
-                  : "မပိတ်ရသေးဘူး။ ပြန်နှိပ်ပါ",
-        { kind: "alert" },
-      );
-    } finally {
-      setClosing(false);
-    }
-  }
-
   async function split() {
     if (!tab) return;
     const base = tab.label.replace(/[^\d]/g, "");
@@ -340,7 +289,8 @@ function Order({ tabId }: { tabId: number }) {
     setSelected(null);
     try {
       await act({ type: "askCancel", lineId: line.id, qty });
-      toast("ဖျက်ဖို့ ပြောပြီးပြီ", { icon: "hourglass", kind: "info" });
+      if (line.station === "self") toast(`${line.name} ဖျက်ပြီးပြီ`, { icon: "xCircle", kind: "info" });
+      else toast("ဖျက်ဖို့ ပြောပြီးပြီ", { icon: "hourglass", kind: "info" });
       return true;
     } catch (e) {
       setProblem(e instanceof ActError && e.code !== "login" ? "ဖျက်လို့ မရတော့ဘူး။ ပေးပြီးသွားပြီ ဒါမှမဟုတ် ဖျက်ပြီးသွားပြီ" : "လိုင်းပြတ်နေတယ်။ ပြန်နှိပ်ပါ");
@@ -438,7 +388,7 @@ function Order({ tabId }: { tabId: number }) {
               {tab && (
                 <span className={`num flex items-center gap-1.5 font-semibold whitespace-nowrap ${late ? "text-late" : "text-mut"}`}>
                   <Icon name="clock" size={17} />
-                  {clock(tab.openedAt, now)}
+                  ထိုင်တာ {sat(tab.openedAt, now)}
                 </span>
               )}
             </div>
@@ -484,9 +434,11 @@ function Order({ tabId }: { tabId: number }) {
                 <SentLine
                   key={l.id}
                   l={l}
+                  now={now}
                   open={selected === l.id}
                   onTap={() => setSelected(selected === l.id ? null : l.id)}
-                  onLess={() => askCancel(l, 1)}
+                  // a plate at a time, so what's left is always whole plates
+                  onLess={() => askCancel(l, l.pieces || 1)}
                   onMore={() => oneMore(l)}
                   onChange={() => {
                     const it = l.itemId ? items.get(l.itemId) : undefined;
@@ -494,7 +446,7 @@ function Order({ tabId }: { tabId: number }) {
                       setPicking({
                         item: it,
                         replace: l,
-                        start: { optionIds: matchOptions(it, l.options).ids, note: l.note ?? "", qty: l.qty - l.pendingCancel, parcel: l.parcel },
+                        start: { optionIds: matchOptions(it, l.options).ids, note: l.note ?? "", qty: servings(l, l.qty - l.pendingCancel), parcel: l.parcel },
                         warning: "အဟောင်းကို ဖျက်ဖို့ ပြောမယ်။ အသစ်က ပို့မယ် နှိပ်မှ ရောက်မယ်",
                       });
                     setSelected(null);
@@ -585,7 +537,7 @@ function Order({ tabId }: { tabId: number }) {
           <div className="flex flex-col gap-2 md:mt-2">
             {!me.canClose && !draft.length && tab && tab.lines.every((l) => l.status === "cancelled") && (
               <button
-                onClick={() => pay(null, 0)}
+                onClick={() => pay(tab, null, 0)}
                 disabled={closing}
                 className="flex min-h-12 w-full items-center justify-center gap-2 rounded border border-line2 font-semibold whitespace-nowrap"
               >
@@ -640,7 +592,7 @@ function Order({ tabId }: { tabId: number }) {
           methods={data?.methods ?? []}
           cashNotes={data?.cashNotes ?? true}
           busy={closing}
-          onPay={pay}
+          onPay={(m, total) => pay(tab, m, total)}
           onClose={() => setPaying(false)}
         />
       )}
@@ -680,7 +632,11 @@ function Order({ tabId }: { tabId: number }) {
       )}
 
       {sheet && typeof sheet === "object" && (
-        <CancelSheet line={sheet.cancel} onClose={() => setSheet(null)} onAsk={(q) => askCancel(sheet.cancel, q).then(() => setSheet(null))} />
+        <CancelSheet
+          line={{ ...sheet.cancel, qty: servings(sheet.cancel, sheet.cancel.qty), pendingCancel: servings(sheet.cancel, sheet.cancel.pendingCancel) }}
+          onClose={() => setSheet(null)}
+          onAsk={(q) => askCancel(sheet.cancel, q * (sheet.cancel.pieces || 1)).then(() => setSheet(null))}
+        />
       )}
       {(sheet === "move" || sheet === "merge") && tab && (
         <TablePick mode={sheet} tab={tab} hasDraft={draft.length > 0} onClose={() => setSheet(null)} onDone={moved} />

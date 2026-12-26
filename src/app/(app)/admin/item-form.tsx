@@ -9,6 +9,7 @@ import { useGuard } from "./guard";
 import { CopyGroupSheet, TakeGroupSheet } from "./pickers";
 import { chime } from "@/lib/chime";
 import { ActError } from "@/lib/live";
+import { stationName } from "@/lib/my";
 import { btn, digits, errorField, errorText, field, FieldError, focusField, onEnter, pick, primary, send, wrong } from "./shared";
 
 const norm = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
@@ -47,6 +48,7 @@ export function ItemForm({
   const [it, setIt] = useState<EditItem>(start);
   const [price, setPrice] = useState(start.id || start.price ? String(start.price) : "");
   const [parcel, setParcel] = useState(start.parcelExtra ? String(start.parcelExtra) : "");
+  const [pieces, setPieces] = useState(start.pieces ? String(start.pieces) : "");
   const [dirty, setDirty] = useState(startDirty);
   const [err, setErr] = useState<FieldErr | null>(null);
   const [busy, setBusy] = useState(false);
@@ -97,12 +99,13 @@ export function ItemForm({
     setErr(null);
     if (!it.name.trim()) return fail(new ActError("no_name", { field: "name" }));
     if (price === "") return fail(new ActError("no_price", { field: "price" }));
+    if (it.pieces && !pieces) return fail(new ActError("bad_pieces", { field: "pieces" }));
     const groups = tidy(it.groups);
     patch({ groups });
     saving.current = true;
     setBusy(true);
     try {
-      const r = await send<{ item: EditItem }>({ type: "item", item: { ...it, groups, price: Number(price), parcelExtra: Number(parcel || 0) } });
+      const r = await send<{ item: EditItem }>({ type: "item", item: { ...it, groups, price: Number(price), parcelExtra: Number(parcel || 0), pieces: it.pieces ? Number(pieces) : 0 } });
       setIt(r.item);
       setDirty(false);
       setSaved(true);
@@ -231,6 +234,46 @@ export function ItemForm({
             <Icon name={it.active ? "eyeOff" : "check"} size={16} />
             {it.active ? "ဖျောက်ထားမယ်" : "ဖျောက်ထားတယ်"}
           </button>
+        </div>
+
+        <div>
+          <p className={label}>ဘယ်ကို ပို့မလဲ</p>
+          <div className="flex flex-wrap gap-2">
+            {([null, "food", "drink", "self"] as const).map((s) => (
+              <button key={s ?? "cat"} onClick={() => patch({ station: s })} className={`${btn} ${pick(it.station === s)}`}>
+                {s ? stationName[s] : "အမျိုးအစားအတိုင်း"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div data-field="pieces">
+          <button
+            onClick={() => {
+              patch({ pieces: it.pieces ? 0 : 4 });
+              if (!it.pieces && !pieces) setPieces("4");
+            }}
+            className={`${btn} ${it.pieces ? pick(true) : "text-mut"}`}
+          >
+            <Icon name={it.pieces ? "check" : "minus"} size={16} />
+            သုံးသလောက် ရှင်း
+          </button>
+          {it.pieces > 0 && (
+            <label className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-[14px] leading-[1.8] text-mut">1 ပွဲမှာ ဘယ်နှစ်ခု ပါလဲ</span>
+              <input
+                value={pieces}
+                inputMode="numeric"
+                enterKeyHint="done"
+                onFocus={(e) => e.target.select()}
+                onChange={money(setPieces)}
+                onKeyDown={enterSaves}
+                className={`${field} num !w-20 ${mark("pieces")}`}
+              />
+            </label>
+          )}
+          <FieldError text={err?.field === "pieces" ? err.text : null} />
+          {it.pieces > 0 && <p className="mt-1 text-[14px] leading-[1.8] text-mut">ငွေမရှင်းခင် ရေပါ။ သုံးသလောက်ပဲ ငွေယူမယ်။</p>}
         </div>
 
         <div className="space-y-3">

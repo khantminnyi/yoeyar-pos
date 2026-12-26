@@ -15,6 +15,8 @@ function item(over: Partial<MenuItem> = {}): MenuItem {
     popular: true,
     soldOut: false,
     station: "drink",
+    counter: "drink",
+    pieces: 0,
     groups: [
       {
         id: 10,
@@ -38,6 +40,9 @@ function sent(over: Partial<Line> = {}): Line {
     itemId: 1,
     name: "လက်ဖက်ရည်",
     station: "drink",
+    pieces: 0,
+    unused: 0,
+    servedAt: null,
     qty: 2,
     pendingCancel: 0,
     cancelId: null,
