@@ -19,7 +19,7 @@ export async function GET(req: Request) {
       };
       const off = onChange((v) => write(`data: ${v}\n\n`));
       // a real event, unlike a comment line the page can see it. two missed and the tablet calls it offline
-      const beat = setInterval(() => write("event: beat\ndata: 1\n\n"), 10_000);
+      const beat = setInterval(() => write("event: beat\ndata: 1\n\n"), 5_000);
       stop = () => {
         if (done) return;
         done = true;

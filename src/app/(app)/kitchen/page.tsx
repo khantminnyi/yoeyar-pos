@@ -160,7 +160,7 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
   const stillWaiting = useCallback(
     async (ids: string[]) => {
       try {
-        const res = await fetch(viewUrl, { cache: "no-store" });
+        const res = await fetch(viewUrl, { cache: "no-store", signal: AbortSignal.timeout(7000) });
         const waiting = lineIds((await res.json()) as Kitchen);
         return ids.filter((id) => waiting.has(id));
       } catch {
@@ -190,6 +190,8 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
         const r = res[i];
         return r.status === "rejected" && r.reason instanceof ActError && r.reason.code === "bad_state";
       });
+      const failed = ids.filter((_, i) => res[i].status === "rejected");
+      if (failed.length) setPutBack((cur) => new Set([...cur].filter((id) => !failed.includes(id))));
       const lost = res.filter((r) => r.status === "rejected").length - refused.length;
       const back = refused.length ? await stillWaiting(refused) : [];
       const carried = refused.length - back.length;
@@ -222,7 +224,9 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
         .then(() => act<{ done: string[] }>({ type: "ready", lineId: l.id }))
         .then(
           (r) => {
-            if (r.done[0] === l.id) setTicked((cur) => new Set([...cur, l.id]));
+            // if the list already dropped it, ticking it now would hide it when someone puts it back
+            const still = dataRef.current?.tickets.some((t) => t.lines.some((x) => x.id === l.id));
+            if (r.done[0] === l.id && still) setTicked((cur) => new Set([...cur, l.id]));
             toast(text, { tag: "ready", icon: "cloche", action: { label: "မရသေး", run: () => undo(r.done) } });
           },
           (err) => {

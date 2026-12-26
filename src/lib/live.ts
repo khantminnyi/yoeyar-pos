@@ -67,7 +67,7 @@ export async function act<T = Record<string, unknown>>(body: Record<string, unkn
 
 // chrome allows 6 connections per host over http, so every useLive on the page
 // shares one stream and it closes when the last one leaves
-type Listener = { message: () => void; error: () => void };
+type Listener = { message: () => void; error: () => void; restart: () => void };
 const listeners = new Set<Listener>();
 let source: EventSource | null = null;
 let streamOk = true;
@@ -76,8 +76,13 @@ let reopenAt = 0;
 let reopenTimer: ReturnType<typeof setTimeout> | undefined;
 let watchdog: ReturnType<typeof setInterval> | undefined;
 
-// the server sends a beat every 10s. two missed and the stream is treated as dead even if the socket looks open
-const DEAD_AFTER = 25_000;
+// the server sends a beat every 5s. two missed and the stream is treated as dead even if the socket looks open
+const DEAD_AFTER = 12_000;
+// a new stream that hasn't even connected by then went into a dead socket, try another
+const CONNECT_WITHIN = 8000;
+// chrome waits minutes on a request the wifi swallowed. six of those and nothing else gets out,
+// the stream included, until the server restarts. so every refetch gives up by itself
+const LOAD_WITHIN = 7000;
 
 function heard() {
   lastSeen = Date.now();
@@ -112,26 +117,34 @@ function openStream() {
 
 function reopenLater() {
   clearTimeout(reopenTimer);
-  reopenAt = Math.min(reopenAt ? reopenAt * 2 : 1000, 15_000);
+  reopenAt = Math.min(reopenAt ? reopenAt * 2 : 1000, 5000);
   reopenTimer = setTimeout(openStream, reopenAt);
 }
 
 function wake() {
   if (document.visibilityState === "hidden" || listeners.size === 0) return;
   // coming back from sleep or wifi, don't wait for the next event or backoff
-  if (!source || source.readyState === EventSource.CLOSED || Date.now() - lastSeen > DEAD_AFTER) openStream();
-  listeners.forEach((x) => x.message());
+  if (!source || source.readyState !== EventSource.OPEN || Date.now() - lastSeen > DEAD_AFTER) openStream();
+  listeners.forEach((x) => x.restart());
+}
+
+// the wifi came back, so whatever was open before it left is probably dead even if it looks fine
+function backOnline() {
+  if (listeners.size === 0) return;
+  openStream();
+  listeners.forEach((x) => x.restart());
 }
 
 function start() {
   openStream();
   watchdog = setInterval(() => {
-    if (Date.now() - lastSeen <= DEAD_AFTER) return;
+    const connecting = source?.readyState === EventSource.CONNECTING;
+    if (Date.now() - lastSeen <= (connecting ? CONNECT_WITHIN : DEAD_AFTER)) return;
     lost();
     openStream();
-  }, 5000);
+  }, 3000);
   document.addEventListener("visibilitychange", wake);
-  window.addEventListener("online", wake);
+  window.addEventListener("online", backOnline);
   window.addEventListener("pageshow", wake);
 }
 
@@ -139,7 +152,7 @@ function stop() {
   clearTimeout(reopenTimer);
   clearInterval(watchdog);
   document.removeEventListener("visibilitychange", wake);
-  window.removeEventListener("online", wake);
+  window.removeEventListener("online", backOnline);
   window.removeEventListener("pageshow", wake);
   source?.close();
   source = null;
@@ -165,43 +178,69 @@ export function useLive<T>(url: string | null) {
 
   useEffect(() => {
     if (!url) return;
-    let alive = true;
-    // two refetches can come back out of order, only the newest one counts
-    let asked = 0;
+    // one refetch at a time. changes that come in meanwhile are covered by one more after it,
+    // or on slow wifi a rush keeps throwing away answers and the screen never moves
+    let busy: AbortController | null = null;
+    let again = false;
     let fails = 0;
+    let shown = "";
     let retry: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
       clearTimeout(retry);
-      const n = ++asked;
+      if (busy) {
+        again = true;
+        return;
+      }
+      const ctrl = new AbortController();
+      busy = ctrl;
+      again = false;
+      const timer = setTimeout(() => ctrl.abort(), LOAD_WITHIN);
       try {
-        const res = await fetch(url, { cache: "no-store" });
-        if (!alive || n !== asked) return;
+        const res = await fetch(url, { cache: "no-store", signal: ctrl.signal });
+        if (busy !== ctrl) return;
         learnClock(res);
         if (res.status === 401) return toLogin();
         if (res.status === 404) return setGone(true);
         // an error answer isn't data. keep showing the last good one and ask again
         if (!res.ok) throw new Error(`${url} ${res.status}`);
-        const json = (await res.json()) as T;
-        if (!alive || n !== asked) return;
+        const text = await res.text();
+        if (busy !== ctrl) return;
         fails = 0;
-        setData(json);
+        // most changes are about some other table, no need to redraw the whole screen for those
+        if (text !== shown) setData(JSON.parse(text) as T);
+        shown = text;
         // a stream that went quiet counts as offline too, the next message from it loads again
         setOnline(streamOk);
         cutOff = !streamOk;
       } catch {
-        if (!alive || n !== asked) return;
+        if (busy !== ctrl) return;
         cutOff = true;
         setOnline(false);
         // nothing else will wake us up if the stream stayed open, so ask again ourselves
-        retry = setTimeout(() => void load(), Math.min(1000 * 2 ** fails++, 15_000));
+        retry = setTimeout(() => void load(), Math.min(1000 * 2 ** fails++, 5000));
+      } finally {
+        clearTimeout(timer);
+        if (busy === ctrl) {
+          busy = null;
+          if (again) void load();
+        }
       }
+    };
+    const drop = () => {
+      const old = busy;
+      busy = null;
+      old?.abort();
     };
     const unsubscribe = subscribe({
       message: () => void load(),
       error: () => setOnline(false),
+      restart: () => {
+        drop();
+        void load();
+      },
     });
     return () => {
-      alive = false;
+      drop();
       clearTimeout(retry);
       unsubscribe();
     };
