@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { me, shopDb } from "@/lib/auth";
 import { dayHistory } from "@/lib/history";
 import { getSettings } from "@/lib/settings";
@@ -5,6 +6,18 @@ import * as views from "@/lib/views";
 import { dayStart, type Station } from "@/lib/shop";
 
 export async function GET(req: Request) {
+  const res = await view(req);
+  if (!res.ok) return res;
+  // every tablet asks again after every change, and mostly nothing it shows is different.
+  // then only this mark goes over the wifi, not the whole menu
+  const body = await res.text();
+  const tag = `"${createHash("sha1").update(body).digest("base64url")}"`;
+  const headers = { etag: tag, "cache-control": "private, no-cache", "content-type": "application/json" };
+  if (req.headers.get("if-none-match")?.replace(/^W\//, "") === tag) return new Response(null, { status: 304, headers });
+  return new Response(body, { headers });
+}
+
+async function view(req: Request) {
   const who = await me();
   if (!who) return Response.json({ error: "login" }, { status: 401 });
   const d = shopDb();
