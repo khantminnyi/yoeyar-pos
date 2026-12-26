@@ -162,6 +162,12 @@ create table if not exists staff_tables (
   primary key (staff_id, table_id)
 );
 
+-- an empty table pushed up against another one, it shares that order until it's paid
+create table if not exists joined (
+  table_id integer primary key references tables(id),
+  tab_id integer not null references tabs(id)
+);
+
 create index if not exists bill_log_at on bill_log(at);
 create index if not exists tabs_closed on tabs(closed_at);
 create index if not exists cash_moves_at on cash_moves(at);

@@ -75,7 +75,7 @@ export default function Tables() {
   }
 
   // without tables of their own, mine is whatever they opened, plus free ones and any with food ready
-  const inMine = (t: BoardTable) => isMine(t, me.id) || (!assigned && (!t.tabId || t.ready > 0));
+  const inMine = (t: BoardTable) => isMine(t, me.id) || (!assigned && ((!t.tabId && !t.joinedTo) || t.ready > 0));
   const shown = isWaiter && view === "mine" ? groups.filter((g) => g.some(inMine)) : groups;
   const hidden = groups.length - shown.length;
 
@@ -271,6 +271,22 @@ function YesterdayPill() {
 function Tile({ t, now, busy, onOpen, onPay }: { t: BoardTable; now: number; busy: boolean; onOpen: () => void; onPay: (tabId: number) => void }) {
   const me = useMe();
   const takeaway = t.kind === "takeaway";
+
+  if (!t.tabId && t.joinedTo) {
+    return (
+      <button
+        onClick={onOpen}
+        disabled={busy}
+        className="flex min-h-[136px] flex-col items-start justify-between rounded bg-white p-3 text-left shadow-[var(--shadow-card)] transition-transform active:scale-[0.98] disabled:opacity-50"
+      >
+        <span className="num digits rounded bg-table px-2 text-4xl leading-none font-bold text-ink">{t.label}</span>
+        <span className="flex items-center gap-1 leading-[1.8] font-semibold">
+          <Icon name={busy ? "hourglass" : "merge"} size={18} className="shrink-0" />
+          {t.joinedTo} နဲ့ ပေါင်းထား
+        </span>
+      </button>
+    );
+  }
 
   if (!t.tabId) {
     return (

@@ -23,6 +23,7 @@ type Act =
   | { type: "note"; tabId: number; note: string | null }
   | { type: "move"; tabId: number; toTableId: number }
   | { type: "merge"; tabId: number; intoTabId: number }
+  | { type: "join" | "unjoin"; tabId: number; tableId: number }
   | { type: "close"; tabId: number; methodId: number | null; expect: number }
   | { type: "reopen"; tabId: number }
   | { type: "changePay"; tabId: number; methodId: number }
@@ -47,6 +48,8 @@ const allowed: Record<Act["type"], Role[]> = {
   note: floor,
   move: floor,
   merge: floor,
+  join: floor,
+  unjoin: floor,
   // who can close is per person (owner always, others if ticked in the editor), checked below
   close: ["waiter", "cashier", "owner"],
   reopen: ["waiter", "cashier", "owner"],
@@ -143,6 +146,9 @@ function parse(b: unknown): Act {
       return { type: "note", tabId: id(b.tabId), note: maybeText(b.note, 200) };
     case "move":
       return { type: "move", tabId: id(b.tabId), toTableId: id(b.toTableId) };
+    case "join":
+    case "unjoin":
+      return { type: b.type as "join" | "unjoin", tabId: id(b.tabId), tableId: id(b.tableId) };
     case "merge":
       return { type: "merge", tabId: id(b.tabId), intoTabId: id(b.intoTabId) };
     case "close": {
@@ -252,6 +258,12 @@ export async function POST(req: Request) {
         break;
       case "merge":
         shop.mergeTab(d, a.tabId, a.intoTabId);
+        break;
+      case "join":
+        shop.joinTable(d, a.tabId, a.tableId);
+        break;
+      case "unjoin":
+        shop.unjoinTable(d, a.tabId, a.tableId);
         break;
       case "close":
       case "reopen":

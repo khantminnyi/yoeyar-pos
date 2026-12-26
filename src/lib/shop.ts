@@ -28,8 +28,12 @@ const run = (d: DB, sql: string, ...args: (string | number | null)[]) =>
 
 export function openTabFor(d: DB, tableId: number): number | null {
   const r = one(d, "select id from tabs where table_id = ? and status = 'open'", tableId);
-  return r ? (r.id as number) : null;
+  if (r) return r.id as number;
+  const j = one(d, "select b.id from joined j join tabs b on b.id = j.tab_id where j.table_id = ? and b.status = 'open'", tableId);
+  return j ? (j.id as number) : null;
 }
+
+const openCount = (d: DB, tableId: number) => one(d, "select count(*) c from tabs where table_id = ? and status = 'open'", tableId)!.c as number;
 
 export function openTable(d: DB, tableId: number, waiterId: number, now = Date.now()) {
   return tx(d, () => {
@@ -37,6 +41,8 @@ export function openTable(d: DB, tableId: number, waiterId: number, now = Date.n
     if (!t) throw new ShopError("no_table", "table not found");
     const existing = openTabFor(d, tableId);
     if (existing) return existing;
+    // left from a bill that's been paid. kept until now so reopening that one brings its tables back
+    run(d, "delete from joined where table_id = ?", tableId);
     const r = run(d, "insert into tabs (table_id, waiter_id, opened_at) values (?, ?, ?)", tableId, waiterId, now);
     return Number(r.lastInsertRowid);
   });
@@ -477,8 +483,8 @@ export function setSoldOut(d: DB, itemId: number, soldOut: boolean, now = Date.n
   run(d, "update items set sold_out = ? where id = ?", soldOut ? now : 0, itemId);
 }
 
-// two groups at one table get their own orders: 1က, 1ခ, ...
-const parts = ["က", "ခ", "ဂ", "ဃ", "င", "စ", "ဆ", "ဇ", "ဈ", "ည"];
+// two groups at one table get their own orders: 1A and 1B. never more than two
+const parts = ["A", "B"];
 
 export function splitTab(d: DB, tabId: number, waiterId: number, now = Date.now()) {
   return tx(d, () => {
@@ -486,27 +492,18 @@ export function splitTab(d: DB, tabId: number, waiterId: number, now = Date.now(
     if (!tab || tab.status !== "open") throw new ShopError("tab_closed", "table is not open");
     if (tab.kind !== "table") throw new ShopError("no_split", "takeaway can't be split");
     const tableId = tab.table_id as number;
-    if (!tab.part) run(d, "update tabs set part = ? where id = ?", freePart(d, tableId, now), tabId);
-    const next = freePart(d, tableId, now);
+    if (openCount(d, tableId) >= parts.length) throw new ShopError("too_many", "already split");
+    if (!tab.part) run(d, "update tabs set part = ? where id = ?", freePart(d, tableId), tabId);
+    const next = freePart(d, tableId);
     return Number(run(d, "insert into tabs (table_id, waiter_id, opened_at, part) values (?, ?, ?, ?)", tableId, waiterId, now, next).lastInsertRowid);
   });
 }
 
 // a letter stays with its group until they leave, even if the other group goes first,
-// so tickets already on the counter don't change name. skip letters used here in the
-// last few hours too, or the counter's done list could show two different 1က
-function freePart(d: DB, tableId: number, now: number) {
-  const taken = (since: number) =>
-    new Set(
-      (
-        d
-          .prepare("select part from tabs where table_id = ? and part is not null and (status = 'open' or closed_at > ?)")
-          .all(tableId, since) as { part: string }[]
-      ).map((r) => r.part),
-    );
-  const recent = taken(now - 6 * 3600_000);
-  const open = taken(now);
-  const next = parts.find((p) => !recent.has(p)) ?? parts.find((p) => !open.has(p));
+// so tickets already on the counter don't change name
+function freePart(d: DB, tableId: number) {
+  const open = new Set((d.prepare("select part from tabs where table_id = ? and status = 'open'").all(tableId) as { part: string | null }[]).map((r) => r.part));
+  const next = parts.find((p) => !open.has(p));
   if (!next) throw new ShopError("too_many", "too many parts");
   return next;
 }
@@ -552,6 +549,8 @@ export function moveTab(d: DB, tabId: number, toTableId: number) {
     if (!tab || tab.status !== "open") throw new ShopError("tab_closed", "table is not open");
     if (!one(d, "select 1 from tables where id = ? and active = 1 and kind = 'table'", toTableId)) throw new ShopError("no_table", "table not found");
     if (openTabFor(d, toTableId)) throw new ShopError("table_busy", "that table is taken");
+    // the whole party gets up, so the table next to it is free too
+    run(d, "delete from joined where tab_id = ? or table_id = ?", tabId, toTableId);
     // a split part moving to its own table is just that table now
     run(d, "update tabs set table_id = ?, part = null where id = ?", toTableId, tabId);
     retireTakeaway(d, tab.table_id as number);
@@ -571,7 +570,36 @@ export function mergeTab(d: DB, fromTabId: number, intoTabId: number, now = Date
     run(d, "update tabs set note = ? where id = ?", note, intoTabId);
     run(d, "update tabs set status = 'closed', closed_at = ? where id = ?", now, fromTabId);
     retireTakeaway(d, from.table_id as number);
+    // they're still sitting at it, so it stays taken. a half that joins the other half leaves nothing over
+    const at = from.table_id as number;
+    const kindOf = (tab: number) => one(d, "select t.kind from tabs b join tables t on t.id = b.table_id where b.id = ?", tab)!.kind;
+    // gone into a parcel, nobody's sitting any more
+    if (kindOf(intoTabId) === "takeaway") run(d, "delete from joined where tab_id = ?", fromTabId);
+    else {
+      run(d, "update joined set tab_id = ? where tab_id = ?", intoTabId, fromTabId);
+      if (kindOf(fromTabId) === "table" && !openTabFor(d, at)) join(d, at, intoTabId);
+    }
   });
+}
+
+const join = (d: DB, tableId: number, tabId: number) => run(d, "insert or replace into joined (table_id, tab_id) values (?, ?)", tableId, tabId);
+
+// more chairs, same order: nobody has opened the other table yet
+export function joinTable(d: DB, tabId: number, tableId: number) {
+  tx(d, () => {
+    const tab = one(d, "select b.status, t.kind from tabs b join tables t on t.id = b.table_id where b.id = ?", tabId);
+    if (!tab || tab.status !== "open") throw new ShopError("tab_closed", "table is not open");
+    if (tab.kind !== "table" || !one(d, "select 1 from tables where id = ? and active = 1 and kind = 'table'", tableId)) throw new ShopError("no_table", "table not found");
+    const there = openTabFor(d, tableId);
+    if (there === tabId) return;
+    if (there) throw new ShopError("table_busy", "that table is taken");
+    join(d, tableId, tabId);
+  });
+}
+
+export function unjoinTable(d: DB, tabId: number, tableId: number) {
+  if (!isOpenTab(d, tabId)) throw new ShopError("tab_closed", "table is not open");
+  run(d, "delete from joined where table_id = ? and tab_id = ?", tableId, tabId);
 }
 
 export function billTotal(d: DB, tabId: number) {
@@ -634,7 +662,9 @@ export function reopenTab(d: DB, tabId: number, by: number, now = Date.now()) {
       tab.table_id as number,
       (tab.part as string) ?? null,
     );
-    if (taken) throw new ShopError("table_taken", "table is in use again");
+    const tableId = tab.table_id as number;
+    const shared = !openCount(d, tableId) && openTabFor(d, tableId);
+    if (taken || shared || openCount(d, tableId) >= parts.length) throw new ShopError("table_taken", "table is in use again");
     const t = one(d, "select kind, active from tables where id = ?", tab.table_id as number)!;
     if (t.kind === "table" && !t.active) throw new ShopError("table_taken", "table was removed");
     run(

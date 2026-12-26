@@ -273,6 +273,19 @@ function Order({ tabId }: { tabId: number }) {
     }
   }
 
+  async function unjoin(t: { id: number; label: string }) {
+    const say = (e: unknown) => {
+      console.warn("join", e);
+      toast("မသွားဘူး။ ပြန်နှိပ်ပါ", { kind: "alert" });
+    };
+    try {
+      await act({ type: "unjoin", tabId, tableId: t.id });
+      toast(`စားပွဲ ${t.label} နဲ့ မပေါင်းတော့ဘူး`, { action: { label: "ပြန်ပေါင်း", run: () => void act({ type: "join", tabId, tableId: t.id }).catch(say) } });
+    } catch (e) {
+      say(e);
+    }
+  }
+
   async function split() {
     if (!tab) return;
     const base = tab.label.replace(/[^\d]/g, "");
@@ -366,8 +379,8 @@ function Order({ tabId }: { tabId: number }) {
     toast(m.msg, {
       action: undo
         ? {
-            label: "ပြန်ရွှေ့",
-            run: () => void undo().catch(() => toast("ပြန်မရွှေ့ရသေးဘူး။ ပြန်နှိပ်ပါ", { kind: "alert" })),
+            label: m.undoLabel ?? "ပြန်ရွှေ့",
+            run: () => void undo().catch(() => toast("မသွားဘူး။ ပြန်နှိပ်ပါ", { kind: "alert" })),
           }
         : undefined,
     });
@@ -394,8 +407,53 @@ function Order({ tabId }: { tabId: number }) {
   }, 0);
   const sentTotal = tab?.lines.filter((l) => l.status !== "cancelled").reduce((s, l) => s + l.unitPrice * l.qty, 0) ?? 0;
   const late = tab ? tab.lines.some((l) => l.status === "queued" && minutes(l.createdAt, now) >= LATE.kitchen) : false;
-  const rounds = new Map<number, Line[]>();
-  for (const l of tab?.lines ?? []) rounds.set(l.round, [...(rounds.get(l.round) ?? []), l]);
+  const byRound = (list: Line[]) => {
+    const out = new Map<number, Line[]>();
+    for (const l of list) out.set(l.round, [...(out.get(l.round) ?? []), l]);
+    return out;
+  };
+  const sent = tab?.lines ?? [];
+  const waits = (l: Line) => l.status === "queued" || l.status === "ready";
+  // what still has to reach the table goes on top, and of those the ones ready to carry first
+  const toGo = byRound(sent.filter(waits).sort((a, b) => a.round - b.round || Number(b.status === "ready") - Number(a.status === "ready")));
+  const done = byRound(sent.filter((l) => l.status === "served"));
+  const dead = sent.filter((l) => l.status === "cancelled");
+  const lastRound = Math.max(0, ...sent.map((l) => l.round));
+
+  const head = (round: number, again = true) => {
+    const lines = sent.filter((l) => l.round === round);
+    return (
+      <RoundHead
+        round={round}
+        latest={round === lastRound && lines.length < sent.length}
+        onRepeat={again && lines.some((l) => l.status !== "cancelled" && l.qty - l.pendingCancel > 0) ? () => repeat(lines) : undefined}
+      />
+    );
+  };
+  const sentLine = (l: Line) => (
+    <SentLine
+      key={l.id}
+      l={l}
+      now={now}
+      open={selected === l.id}
+      onTap={() => setSelected(selected === l.id ? null : l.id)}
+      // a plate at a time, so what's left is always whole plates
+      onLess={() => askCancel(l, l.pieces || 1)}
+      onMore={() => oneMore(l)}
+      onChange={() => {
+        const it = l.itemId ? items.get(l.itemId) : undefined;
+        if (it)
+          setPicking({
+            item: it,
+            replace: l,
+            start: { optionIds: matchOptions(it, l.options).ids, note: l.note ?? "", qty: servings(l, l.qty - l.pendingCancel), parcel: l.parcel },
+            hint: l.station === "self" ? undefined : "မလုပ်ရသေးရင် ပြောင်းမယ်။ လုပ်ပြီးသားဆိုရင် အရင်အတိုင်း ကျန်မယ်။",
+          });
+        setSelected(null);
+      }}
+      onCancel={() => setSheet({ cancel: l })}
+    />
+  );
   const typingRow = typing ? draft.find((d) => d.id === typing) : undefined;
 
   return (
@@ -445,6 +503,15 @@ function Order({ tabId }: { tabId: number }) {
               {tab.note}
             </p>
           )}
+          {tab?.joined.map((t) => (
+            <p key={t.id} className="mt-2 flex items-center gap-1.5 rounded border border-line2 pl-2.5 leading-[1.8] font-semibold">
+              <Icon name="merge" size={17} className="shrink-0" />
+              <span className="min-w-0 flex-1">စားပွဲ {t.label} နဲ့ ပေါင်းထားတယ်</span>
+              <button onClick={() => unjoin(t)} className="min-h-12 shrink-0 border-l border-line2 px-3 whitespace-nowrap">
+                မပေါင်းတော့ဘူး
+              </button>
+            </p>
+          ))}
           <div className={`mt-2.5 grid gap-1.5 ${tab?.kind === "table" ? "grid-cols-4" : "grid-cols-3"}`}>
             <HeadBtn icon="move" onClick={() => setSheet("move")}>
               ရွှေ့
@@ -453,7 +520,7 @@ function Order({ tabId }: { tabId: number }) {
               ပေါင်း
             </HeadBtn>
             {tab?.kind === "table" && (
-              <HeadBtn icon="split" onClick={split}>
+              <HeadBtn icon="split" onClick={split} disabled={!tab.canSplit}>
                 ခွဲ
               </HeadBtn>
             )}
@@ -498,39 +565,25 @@ function Order({ tabId }: { tabId: number }) {
               <span className="num whitespace-nowrap">{kyat(sentTotal)}</span>
             </p>
           )}
-          {[...rounds].reverse().map(([round, lines], i) => (
+          {[...toGo].reverse().map(([round, lines]) => (
             <div key={round}>
-              <RoundHead
-                round={round}
-                latest={i === 0 && rounds.size > 1}
-                onRepeat={lines.some((l) => l.status !== "cancelled" && l.qty - l.pendingCancel > 0) ? () => repeat(lines) : undefined}
-              />
-              {lines.map((l) => (
-                <SentLine
-                  key={l.id}
-                  l={l}
-                  now={now}
-                  open={selected === l.id}
-                  onTap={() => setSelected(selected === l.id ? null : l.id)}
-                  // a plate at a time, so what's left is always whole plates
-                  onLess={() => askCancel(l, l.pieces || 1)}
-                  onMore={() => oneMore(l)}
-                  onChange={() => {
-                    const it = l.itemId ? items.get(l.itemId) : undefined;
-                    if (it)
-                      setPicking({
-                        item: it,
-                        replace: l,
-                        start: { optionIds: matchOptions(it, l.options).ids, note: l.note ?? "", qty: servings(l, l.qty - l.pendingCancel), parcel: l.parcel },
-                        hint: l.station === "self" ? undefined : "မလုပ်ရသေးရင် ပြောင်းမယ်။ လုပ်ပြီးသားဆိုရင် အရင်အတိုင်း ကျန်မယ်။",
-                      });
-                    setSelected(null);
-                  }}
-                  onCancel={() => setSheet({ cancel: l })}
-                />
-              ))}
+              {head(round)}
+              {lines.map(sentLine)}
             </div>
           ))}
+          {done.size > 0 && (
+            <p className="flex items-center gap-1.5 border-t-4 border-line px-4 pt-3 pb-1 text-[15px] leading-[1.8] font-semibold text-mut">
+              <Icon name="checkCircle" size={17} />
+              ပေးပြီးသား
+            </p>
+          )}
+          {[...done].reverse().map(([round, lines]) => (
+            <div key={round}>
+              {head(round, !toGo.has(round))}
+              {lines.map(sentLine)}
+            </div>
+          ))}
+          {dead.length > 0 && <div className="border-t-4 border-line">{dead.map(sentLine)}</div>}
 
           {tab && tab.lines.length === 0 && draft.length === 0 && (
             <div className="flex flex-col items-center gap-2 px-6 py-12 text-center text-mut">

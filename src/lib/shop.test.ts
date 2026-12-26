@@ -159,7 +159,7 @@ describe("tables", () => {
     shop.mergeTab(d, a, b);
     const rows = d.prepare("select id, round from lines where tab_id = ? order by round").all(b) as { id: string; round: number }[];
     expect(rows.map((r) => r.id)).toEqual(["b", "a"]);
-    expect(shop.openTabFor(d, 9)).toBeNull();
+    expect(shop.openTabFor(d, 9)).toBe(b);
   });
 
   it("merging keeps the note and clears a takeaway tile", () => {
@@ -205,23 +205,68 @@ describe("parcel, splits and sold out choices", () => {
     expect(lineStatus("r")).toBe("queued");
   });
 
-  it("splits a table into lettered parts that keep their letter", () => {
+  it("splits a table in two at most, and each half keeps its letter", () => {
     const part = (id: number) => (d.prepare("select part from tabs where id = ?").get(id) as { part: string | null }).part;
-    const t0 = Date.now();
     const a = shop.openTable(d, 9, waiter);
-    const b = shop.splitTab(d, a, waiter, t0);
-    const c = shop.splitTab(d, b, waiter, t0);
-    expect([part(a), part(b), part(c)]).toEqual(["က", "ခ", "ဂ"]);
-    pay(b, t0);
-    // ခ just left, its tickets may still be on the counter, so don't hand it out again yet
-    const e = shop.splitTab(d, a, waiter, t0 + 60_000);
-    expect(part(e)).toBe("ဃ");
-    shop.mergeTab(d, c, a);
-    pay(e);
-    // the last group left at the table keeps its letter
-    expect(part(a)).toBe("က");
-    // much later the letters come back round
-    expect(part(shop.splitTab(d, a, waiter, t0 + 7 * 3600_000))).toBe("ခ");
+    const b = shop.splitTab(d, a, waiter);
+    expect([part(a), part(b)]).toEqual(["A", "B"]);
+    expect(code(() => shop.splitTab(d, a, waiter))).toBe("too_many");
+    pay(a);
+    // the group left at the table keeps its letter, the next one gets the free one
+    expect(part(b)).toBe("B");
+    const c = shop.splitTab(d, b, waiter);
+    expect(part(c)).toBe("A");
+    expect(code(() => shop.reopenTab(d, a, waiter))).toBe("table_taken");
+  });
+
+  it("an empty table joined to another shares its order until it's paid", () => {
+    const a = shop.openTable(d, 9, waiter);
+    shop.joinTable(d, a, 10);
+    expect(shop.openTable(d, 10, waiter)).toBe(a);
+    const b = shop.openTable(d, 11, waiter);
+    expect(code(() => shop.moveTab(d, b, 10))).toBe("table_busy");
+    expect(code(() => shop.joinTable(d, b, 10))).toBe("table_busy");
+    // both tables come along when that one joins a third
+    shop.mergeTab(d, a, b);
+    expect([9, 10].map((t) => shop.openTabFor(d, t))).toEqual([b, b]);
+    shop.unjoinTable(d, b, 9);
+    expect(shop.openTabFor(d, 9)).toBeNull();
+    pay(b);
+    expect([9, 10, 11].map((t) => shop.openTabFor(d, t))).toEqual([null, null, null]);
+  });
+
+  it("a bill paid by mistake comes back with its joined table, unless someone sat down there", () => {
+    const a = shop.openTable(d, 9, waiter);
+    shop.joinTable(d, a, 10);
+    shop.joinTable(d, a, 10);
+    shop.sendRound(d, a, waiter, [{ id: "a", itemId: itemId("နံပြား"), qty: 1, optionIds: [] }]);
+    shop.markReady(d, "a");
+    shop.markServed(d, "a", waiter);
+    pay(a);
+    shop.reopenTab(d, a, waiter);
+    expect(shop.openTabFor(d, 10)).toBe(a);
+    pay(a);
+    const b = shop.openTable(d, 10, waiter);
+    shop.reopenTab(d, a, waiter);
+    expect(shop.openTabFor(d, 10)).toBe(b);
+    expect(d.prepare("select * from joined").all()).toEqual([]);
+  });
+
+  it("moving, or going into a parcel, frees the joined table", () => {
+    const a = shop.openTable(d, 9, waiter);
+    shop.joinTable(d, a, 10);
+    shop.moveTab(d, a, 11);
+    expect(shop.openTabFor(d, 10)).toBeNull();
+    shop.joinTable(d, a, 10);
+    shop.mergeTab(d, a, shop.newTakeaway(d, waiter).tabId);
+    expect([10, 11].map((t) => shop.openTabFor(d, t))).toEqual([null, null]);
+  });
+
+  it("merging two halves of a table leaves nothing joined", () => {
+    const a = shop.openTable(d, 9, waiter);
+    const b = shop.splitTab(d, a, waiter);
+    shop.mergeTab(d, b, a);
+    expect(d.prepare("select * from joined").all()).toEqual([]);
   });
 
   it("a part moved to its own table drops its letter", () => {

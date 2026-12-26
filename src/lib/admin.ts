@@ -1,5 +1,5 @@
 import { tx, type DB } from "./db";
-import { ShopError, type Goes, type Station } from "./shop";
+import { openTabFor, ShopError, type Goes, type Station } from "./shop";
 import type { Role } from "./auth";
 
 type Row = Record<string, unknown>;
@@ -536,7 +536,7 @@ const lastTables = (d: DB, n: number) =>
 
 function dropTables(d: DB, n: number) {
   const going = lastTables(d, n);
-  const busy = going.filter((t) => one(d, "select 1 from tabs where table_id = ? and status = 'open'", t.id as number));
+  const busy = going.filter((t) => openTabFor(d, t.id as number));
   if (busy.length) throw new ShopError("table_busy", "table in use", { labels: busy.map((t) => t.label as string).reverse() });
   for (const t of going) run(d, "update tables set active = 0 where id = ?", t.id as number);
 }

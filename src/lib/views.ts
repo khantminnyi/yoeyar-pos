@@ -19,6 +19,8 @@ export type BoardTable = {
   note: string | null;
   // what they owe so far
   total: number;
+  // pushed up against another table, that one has the order
+  joinedTo: string | null;
 };
 
 export type Line = {
@@ -53,13 +55,16 @@ export type Line = {
 export type TabView = {
   tabId: number;
   tableId: number;
-  // already has the split letter on it, eg "1က"
+  // already has the split letter on it, eg "1A"
   label: string;
   part: string | null;
   kind: "table" | "takeaway";
   note: string | null;
   openedAt: number;
   waiterName: string | null;
+  // other tables sharing this order
+  joined: { id: number; label: string }[];
+  canSplit: boolean;
   lines: Line[];
 };
 
@@ -191,6 +196,10 @@ function staffOf(d: DB) {
     .prepare("select x.table_id t, x.staff_id s from staff_tables x join staff s on s.id = x.staff_id and s.active = 1 and s.role = 'waiter'")
     .all() as { t: number; s: number }[];
   for (const r of rows) by.set(r.t, [...(by.get(r.t) ?? []), r.s]);
+  // whoever has the table that got pushed up against another one hears about that order too
+  const joins = d.prepare("select j.table_id t, b.table_id host from joined j join tabs b on b.id = j.tab_id where b.status = 'open'").all() as { t: number; host: number }[];
+  const own = new Map(by);
+  for (const j of joins) by.set(j.host, [...new Set([...(by.get(j.host) ?? []), ...(own.get(j.t) ?? [])])]);
   return by;
 }
 
@@ -198,7 +207,8 @@ export function board(d: DB): BoardTable[] {
   const staff = staffOf(d);
   const rows = d
     .prepare(
-      `select t.id, t.label, t.kind, b.id tab_id, b.part, b.waiter_id, s.name waiter_name, b.opened_at, b.note,
+      `select t.id, t.label, t.kind, b.id tab_id, b.part, coalesce(b.waiter_id, h.waiter_id) waiter_id, s.name waiter_name,
+        case when b.id is null then ht.label || coalesce(h.part, '') end joined_to, b.opened_at, b.note,
         (select coalesce(sum(l.unit_price * (l.qty - coalesce((select sum(qty) from cancels where line_id = l.id and status = 'accepted'), 0))), 0)
          from lines l where l.tab_id = b.id and l.status != 'cancelled') total,
         (select count(*) from lines where tab_id = b.id and status = 'queued') waiting,
@@ -207,6 +217,9 @@ export function board(d: DB): BoardTable[] {
         (select min(created_at) from lines where tab_id = b.id and status = 'queued') oldest
        from tables t
        left join tabs b on b.table_id = t.id and b.status = 'open'
+       left join joined j on j.table_id = t.id
+       left join tabs h on h.id = j.tab_id and h.status = 'open'
+       left join tables ht on ht.id = h.table_id
        left join staff s on s.id = b.waiter_id
        where t.active = 1
        order by t.kind, t.sort, t.id, b.part`,
@@ -228,6 +241,7 @@ export function board(d: DB): BoardTable[] {
     oldestWaitingAt: (r.oldest as number) ?? null,
     note: (r.note as string) ?? null,
     total: (r.total as number) ?? 0,
+    joinedTo: (r.joined_to as string) ?? null,
   }));
 }
 
@@ -253,6 +267,8 @@ export function tab(d: DB, tabId: number): TabView | null {
     note: (t.note as string) ?? null,
     openedAt: t.opened_at as number,
     waiterName: (t.waiter_name as string) ?? null,
+    joined: d.prepare("select t.id, t.label from joined j join tables t on t.id = j.table_id where j.tab_id = ? order by t.sort, t.id").all(tabId) as { id: number; label: string }[],
+    canSplit: t.kind === "table" && (d.prepare("select count(*) c from tabs where table_id = ? and status = 'open'").get(t.table_id as number) as { c: number }).c < 2,
     lines,
   };
 }

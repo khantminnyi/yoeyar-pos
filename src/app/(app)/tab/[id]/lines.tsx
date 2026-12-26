@@ -12,11 +12,12 @@ import { UsedCount } from "./used";
 // a new row or the buttons under a tapped one can land below the fold on a long order
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
 
-export function HeadBtn({ icon, onClick, children }: { icon: IconName; onClick: () => void; children: React.ReactNode }) {
+export function HeadBtn({ icon, onClick, disabled, children }: { icon: IconName; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
   return (
     <button
       onClick={onClick}
-      className="flex min-h-14 min-w-0 flex-col items-center justify-center rounded bg-canvas px-1 text-[15px] leading-[1.8] font-semibold whitespace-nowrap transition-transform active:scale-[0.98]"
+      disabled={disabled}
+      className="flex min-h-14 min-w-0 flex-col items-center justify-center rounded bg-canvas px-1 text-[15px] leading-[1.8] font-semibold whitespace-nowrap transition-transform active:scale-[0.98] disabled:opacity-40"
     >
       <Icon name={icon} size={20} className="text-brand-dark" />
       {children}
