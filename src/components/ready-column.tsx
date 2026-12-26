@@ -52,7 +52,7 @@ function useAlerts(ready: ReadyLine[] | undefined, decided: Decision[] | undefin
   }, [decided, toast]);
 }
 
-type Group = { key: string; label: string; kind: "table" | "takeaway"; mine: boolean; waiterName: string | null; lines: ReadyLine[]; oldest: number };
+type Group = { key: string; label: string; kind: "table" | "takeaway"; mine: boolean; lines: ReadyLine[]; oldest: number };
 
 // one trip per table: every ready line of a table together, own tables first, longest waiting first
 function groupByTable(list: ReadyLine[], myId: number, now: number): Group[] {
@@ -66,7 +66,7 @@ function groupByTable(list: ReadyLine[], myId: number, now: number): Group[] {
       g.lines.push(r);
       g.oldest = Math.min(g.oldest, at);
     } else {
-      map.set(key, { key, label: r.tableLabel, kind: r.tableKind, mine: isMine(r, myId), waiterName: r.waiterName, lines: [r], oldest: at });
+      map.set(key, { key, label: r.tableLabel, kind: r.tableKind, mine: isMine(r, myId), lines: [r], oldest: at });
     }
   }
   return [...map.values()].sort((x, y) => Number(y.mine) - Number(x.mine) || x.oldest - y.oldest);
@@ -142,7 +142,7 @@ export function ReadyColumn({
               တခြားသူ့စားပွဲ <span className="num">{list.length - mineCount}</span>
             </p>
           )}
-          <ReadyGroup g={g} now={now} mine={g.mine || !split} named={!g.mine} busy={busy} missed={missed} onServe={serve} />
+          <ReadyGroup g={g} now={now} mine={g.mine || !split} busy={busy} missed={missed} onServe={serve} />
         </div>
       ))}
     </>
@@ -273,7 +273,6 @@ function ReadyGroup({
   g,
   now,
   mine,
-  named,
   busy,
   missed,
   onServe,
@@ -281,7 +280,6 @@ function ReadyGroup({
   g: Group;
   now: number;
   mine: boolean;
-  named: boolean;
   busy: string[];
   missed: string[];
   onServe: (lines: ReadyLine[], where: string) => void;
@@ -292,6 +290,8 @@ function ReadyGroup({
   const servable = g.lines.filter((l) => l.pendingCancel === 0);
   const working = g.lines.some((l) => busy.includes(l.id));
   const one = g.lines.length === 1;
+  // two people can add to one table. then each dish says whose it was
+  const names = [...new Set(g.lines.map((l) => l.waiterName).filter((n) => n !== null))];
 
   return (
     <div
@@ -305,7 +305,7 @@ function ReadyGroup({
           {one ? <LineText r={g.lines[0]} failed={missed.includes(g.lines[0].id)} /> : null}
           {!one && <div className="text-[17px] leading-[1.8] font-semibold">{g.lines.length} ခု ရပြီ</div>}
           <div className="flex flex-wrap items-center gap-x-1.5 text-[15px] leading-[1.8] text-mut">
-            {named && g.waiterName && <span className="truncate text-ink">{g.waiterName} ·</span>}
+            {names.length === 1 && <OrderedBy name={names[0]} />}
             <span className={`flex items-center gap-1 whitespace-nowrap ${late ? "font-bold text-late" : ""}`}>
               <Icon name="clock" size={15} />
               {waited(now - mins * 60_000, now)}
@@ -322,6 +322,7 @@ function ReadyGroup({
               <div key={r.id} className="flex items-start gap-2 border-b border-line py-1.5 pr-2.5 pl-3.5 last:border-b-0">
                 <div className="min-w-0 flex-1">
                   <LineText r={r} failed={missed.includes(r.id)} />
+                  {names.length > 1 && r.waiterName && <OrderedBy name={r.waiterName} />}
                 </div>
                 <button
                   disabled={busy.includes(r.id) || r.pendingCancel > 0}
@@ -348,6 +349,15 @@ function ReadyGroup({
         </div>
       )}
     </div>
+  );
+}
+
+function OrderedBy({ name }: { name: string }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1 text-[15px] leading-[1.8] font-semibold text-ink">
+      <Icon name="user" size={15} className="shrink-0" />
+      <span className="min-w-0">{name}</span>
+    </span>
   );
 }
 

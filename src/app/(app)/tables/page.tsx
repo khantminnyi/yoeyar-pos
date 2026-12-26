@@ -103,7 +103,7 @@ export default function Tables() {
           <h1 className="text-2xl leading-[1.8] font-bold whitespace-nowrap">စားပွဲတွေ</h1>
           <div className="hidden flex-wrap gap-2 text-[15px] @min-[1100px]:flex">
             <Key cls="bg-wait-light text-wait" icon="pot">လုပ်နေတုန်း</Key>
-            <Key cls="bg-ready-light text-ready" icon="cloche">ရပြီ</Key>
+            <Key cls="bg-ready text-white" icon="cloche">သွားယူပါ</Key>
             <Key cls="bg-late-light text-late" icon="clock">ကြာနေပြီ</Key>
           </div>
           <div className="flex-1" />
@@ -237,8 +237,8 @@ function Pills({ t, now }: { t: BoardTable; now: number }) {
         </Pill>
       )}
       {t.ready > 0 && (
-        <Pill cls="bg-ready-light text-ready" icon="cloche">
-          <span className="num">{t.ready}</span> ရပြီ
+        <Pill cls="bg-ready text-white" icon="cloche">
+          <span className="num">{t.ready}</span> သွားယူ
         </Pill>
       )}
       {t.waiting > 0 && !late && !slow && (

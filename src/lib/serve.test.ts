@@ -315,3 +315,11 @@ describe("the same change on many dishes", () => {
     expect(all(ids).map((i) => i.pieces)).toEqual([0, 0]);
   });
 });
+
+it("a table's clock is for what's still being made, not what's waiting to be brought", () => {
+  const t = order(add());
+  const row = () => board(d).find((b) => b.tabId === t)!;
+  expect(row().oldestWaitingAt).not.toBeNull();
+  shop.markReady(d, "a");
+  expect(row()).toMatchObject({ waiting: 0, ready: 1, oldestWaitingAt: null });
+});

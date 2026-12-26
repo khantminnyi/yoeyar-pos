@@ -18,7 +18,7 @@ export function lineLook(l: Pick<Line, "status" | "qty" | "pendingCancel" | "sta
       // the tea counter "brews", the kitchen "makes"
       return { icon: "pot", text: l.station === "drink" ? "ဖျော်နေတုန်း" : "လုပ်နေတုန်း", cls: "bg-wait-light text-wait" };
     case "ready":
-      return { icon: "cloche", text: "ရပြီ", cls: "bg-ready-light text-ready" };
+      return { icon: "cloche", text: "သွားယူပါ", cls: "bg-ready text-white" };
     case "served":
       return { icon: "checkCircle", text: "ပေးပြီး", cls: "text-mut" };
     default:

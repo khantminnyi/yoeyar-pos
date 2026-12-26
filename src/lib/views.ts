@@ -204,7 +204,7 @@ export function board(d: DB): BoardTable[] {
         (select count(*) from lines where tab_id = b.id and status = 'queued') waiting,
         (select count(*) from lines where tab_id = b.id and status = 'ready') ready,
         (select count(*) from lines where tab_id = b.id and status = 'served') served,
-        (select min(created_at) from lines where tab_id = b.id and status in ('queued','ready')) oldest
+        (select min(created_at) from lines where tab_id = b.id and status = 'queued') oldest
        from tables t
        left join tabs b on b.table_id = t.id and b.status = 'open'
        left join staff s on s.id = b.waiter_id
