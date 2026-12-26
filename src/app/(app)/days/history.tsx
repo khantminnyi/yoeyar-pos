@@ -11,16 +11,10 @@ import type { Line } from "@/lib/views";
 import { kyat, tableName } from "@/lib/my";
 import { ReopenButton } from "./drawer";
 import { dateOf, overShort, timeOf } from "./fmt";
+import { RangePick } from "./range-pick";
 
 type Range = ReturnType<typeof range>;
 type Detail = ReturnType<typeof dayDetail>;
-
-const ranges = [
-  ["today", "ဒီနေ့"],
-  ["yesterday", "မနေ့က"],
-  ["week", "ဒီအပတ်"],
-  ["month", "ဒီလ"],
-];
 
 function logWords(e: LogEntry) {
   const d = e.detail ?? "";
@@ -39,7 +33,6 @@ const offText = (n: number) => (n === 0 ? overShort(0) : `${kyat(Math.abs(n))} $
 
 export function History({ jump }: { jump: number | null }) {
   const [key, setKey] = useState("today");
-  const [picked, setPicked] = useState("");
   const [open, setOpen] = useState<number | null>(jump);
   const { data, online } = useLive<Range>(`/api/days?v=range&r=${key}`);
 
@@ -47,30 +40,7 @@ export function History({ jump }: { jump: number | null }) {
     <div className="min-h-0 flex-1 overflow-y-auto p-3">
       <Offline online={online} />
       <div className="mx-auto max-w-3xl space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {ranges.map(([k, label]) => (
-            <button
-              key={k}
-              onClick={() => setKey(k)}
-              className={`min-h-12 rounded border px-4 font-semibold whitespace-nowrap ${key === k ? "border-ink bg-ink text-white" : "border-line2 bg-white"}`}
-            >
-              {label}
-            </button>
-          ))}
-          <label className={`flex min-h-12 items-center gap-2 rounded border px-3 font-semibold ${key === picked && picked ? "border-ink bg-ink text-white" : "border-line2 bg-white"}`}>
-            <span className="whitespace-nowrap">လရွေး</span>
-            <input
-              type="month"
-              value={picked}
-              onChange={(e) => {
-                setPicked(e.target.value);
-                // typing a year by hand goes through 0002 and 0020 first
-                if (e.target.value >= "2000") setKey(e.target.value);
-              }}
-              className="num min-h-10 rounded bg-white px-2 text-ink"
-            />
-          </label>
-        </div>
+        <RangePick value={key} onChange={setKey} />
 
         {data && (
           <>

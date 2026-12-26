@@ -436,3 +436,48 @@ describe("csv", () => {
     expect(days.csvName(D10, D10 + 2 * days.DAY)).toBe("yoeyar-2026-12-10-2026-12-11.csv");
   });
 });
+
+describe("who did what", () => {
+  it("counts what each one sold, made and carried, and how long it took", () => {
+    const t = at(10, 9);
+    const tab = shop.openTable(d, 1, waiter, t);
+    const price = item("ပလာတာ").price;
+    shop.sendRound(d, tab, waiter, [{ id: "a", itemId: item("ပလာတာ").id, qty: 2, optionIds: [] }], t);
+    shop.sendRound(d, tab, cashier, [{ id: "b", itemId: item("ပလာတာ").id, qty: 1, optionIds: [] }], t);
+    shop.markReady(d, "a", owner, t + 4 * 60_000);
+    shop.markReady(d, "b", owner, t + 12 * 60_000);
+    shop.markServed(d, "a", waiter, t + 5 * 60_000);
+    shop.markServed(d, "b", waiter, t + 13 * 60_000);
+    shop.closeTab(d, tab, { methodId: cash, expect: 3 * price }, cashier, t + 30 * 60_000);
+
+    const s = days.staffStats(d, D10, D10 + days.DAY);
+    const who = (id: number) => s.people.find((p) => p.id === id)!;
+    expect(who(waiter)).toMatchObject({ tabs: 1, qty: 2, money: 2 * price, served: 3, carry: 60_000, made: 0, make: null });
+    expect(who(waiter).days).toEqual([{ start: D10, qty: 2, money: 2 * price, served: 3, made: 0 }]);
+    expect(who(owner)).toMatchObject({ made: 3, late: 1, qty: 0 });
+    // everybody's sales add up to the bills
+    expect(s.people.reduce((n, p) => n + p.money, 0)).toBe(days.range(d, D10, D10 + days.DAY, t).total);
+    expect(s.dishes).toMatchObject([{ name: "ပလာတာ", qty: 3, money: 3 * price }]);
+    expect(s.sat).toBe(30 * 60_000);
+  });
+
+  it("keeps the sale with who took it, and doesn't count what was cancelled before it was made", () => {
+    const t = at(10, 9);
+    const tab = shop.openTable(d, 1, waiter, t);
+    const it = item("ပလာတာ").id;
+    shop.sendRound(d, tab, waiter, [{ id: "a", itemId: it, qty: 1, optionIds: [] }, { id: "b", itemId: it, qty: 3, optionIds: [] }], t);
+    shop.decideCancel(d, shop.askChange(d, "a", 1, { id: "x", itemId: it, qty: 1, optionIds: [], note: "မကြွပ်နဲ့" }, cashier, t), true, owner, t);
+    shop.decideCancel(d, shop.askCancel(d, "b", 2, waiter, t), true, owner, t);
+    const ids = (d.prepare("select id from lines where status = 'queued'").all() as { id: string }[]).map((l) => l.id);
+    shop.markReadyMany(d, ids, owner, t + 60_000);
+    for (const id of ids) shop.markServed(d, id, waiter, t + 120_000);
+    shop.closeTab(d, tab, { methodId: cash, expect: shop.billTotal(d, tab) }, cashier, t + 180_000);
+
+    const { people } = days.staffStats(d, D10, D10 + days.DAY);
+    expect(people.map((p) => [p.id, p.qty, p.served, p.made, p.cancelled])).toEqual([[waiter, 2, 2, 0, 1], [owner, 0, 0, 2, 0]]);
+  });
+
+  it("is empty on a day nothing happened", () => {
+    expect(days.staffStats(d, D10, D10 + days.DAY)).toMatchObject({ people: [], dishes: [], sat: null, perBill: 0 });
+  });
+});

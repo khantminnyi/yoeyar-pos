@@ -13,6 +13,15 @@ export function dateOf(ms: number) {
   return `${weekdays[day]} ${date}`;
 }
 
+// how long something usually takes
+export function took(ms: number | null) {
+  if (ms === null) return "-";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} စက္ကန့်`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} မိနစ်` : `${Math.floor(m / 60)} နာရီ${m % 60 ? ` ${m % 60} မိနစ်` : ""}`;
+}
+
 export function overShort(n: number) {
   if (n === 0) return "အကွက်တိပဲ";
   return n > 0 ? "ပိုနေတယ်" : "လိုနေတယ်";

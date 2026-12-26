@@ -9,6 +9,8 @@ const denied = () => Response.json({ error: "not_allowed" }, { status: 403 });
 // the drawer is for the cashier and the owner. history is the owner's
 const allowed = (role: string, ownerOnly: boolean) => role === "owner" || (!ownerOnly && role === "cashier");
 
+let longStats: { from: number; to: number; at: number; out: unknown } | null = null;
+
 export async function GET(req: Request) {
   const w = await me();
   if (!w) return Response.json({ error: "login" }, { status: 401 });
@@ -32,6 +34,15 @@ export async function GET(req: Request) {
       const start = Number(q.get("start"));
       if (!Number.isInteger(start) || dayStart(start) !== start) return Response.json({ error: "bad_day" }, { status: 400 });
       return Response.json(days.dayDetail(d, start));
+    }
+    case "staff": {
+      const r = days.rangeBounds(q.get("r"));
+      if (!r) return Response.json({ error: "bad_range" }, { status: 400 });
+      if (q.get("r") === "today") return Response.json(days.staffStats(d, r.from, r.to));
+      // the open screen asks again after every order. a whole month is slow to add up and barely moves in a minute
+      if (longStats?.from !== r.from || longStats.to !== r.to || Date.now() - longStats.at > 60_000)
+        longStats = { ...r, at: Date.now(), out: days.staffStats(d, r.from, r.to) };
+      return Response.json(longStats.out);
     }
     case "range":
     case "csv": {

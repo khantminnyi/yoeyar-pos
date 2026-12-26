@@ -6,10 +6,11 @@ import { Icon } from "@/components/icons";
 import { useMe } from "@/components/me";
 import { Drawer } from "./drawer";
 import { History } from "./history";
+import { Staff } from "./staff";
 
 export default function DaysPage() {
   const me = useMe();
-  const [view, setView] = useState<"drawer" | "history">("drawer");
+  const [view, setView] = useState<"drawer" | "history" | "staff">("drawer");
   const [jump, setJump] = useState<number | null>(null);
 
   if (me.role !== "owner" && me.role !== "cashier") {
@@ -33,7 +34,7 @@ export default function DaysPage() {
         <h1 className="text-2xl leading-[1.8] font-bold">ငွေစာရင်း</h1>
         {me.role === "owner" && (
           <div className="flex gap-2">
-            {([["drawer", "ဒီနေ့ အံဆွဲ"], ["history", "မှတ်တမ်း"]] as const).map(([k, label]) => (
+            {([["drawer", "ဒီနေ့ အံဆွဲ"], ["history", "မှတ်တမ်း"], ["staff", "ဝန်ထမ်း၊ အချိန်"]] as const).map(([k, label]) => (
               <button
                 key={k}
                 onClick={() => {
@@ -55,6 +56,8 @@ export default function DaysPage() {
             setView("history");
           }}
         />
+      ) : view === "staff" ? (
+        <Staff />
       ) : (
         <History jump={jump} />
       )}

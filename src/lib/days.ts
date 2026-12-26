@@ -1,7 +1,7 @@
 import type { DB } from "./db";
 import { billTotal, dayStart, logBill, ShopError, type BillEvent } from "./shop";
 import { tx } from "./db";
-import { kyat, tableName } from "./my";
+import { kyat, LATE, tableName } from "./my";
 import { billLinesOf, type Line } from "./views";
 
 export const DAY = 86400_000;
@@ -319,6 +319,147 @@ export function byWaiter(list: Bill[]) {
     by.set(key, { ...had, n: had.n + 1, sum: had.sum + b.total });
   }
   return [...by.values()].sort((a, b) => b.sum - a.sum);
+}
+
+const mid = (list: number[]) => {
+  if (!list.length) return null;
+  const s = [...list].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+};
+
+export type PersonDay = { start: number; qty: number; money: number; served: number; made: number };
+export type Person = {
+  id: number;
+  name: string;
+  role: string;
+  // orders they sent that got paid
+  tabs: number;
+  qty: number;
+  money: number;
+  // carried to the table, and how long it had been ready
+  served: number;
+  carry: number | null;
+  // made at a counter, how long it took and how many ran late
+  made: number;
+  make: number | null;
+  late: number;
+  cancelled: number;
+  days: PersonDay[];
+  items: { name: string; qty: number }[];
+};
+export type Dish = { name: string; qty: number; money: number; make: number | null };
+
+// who did what and how long it took. the times are the middle one, not the average: a plate someone
+// forgot to tick until closing would make everybody look slow
+export function staffStats(d: DB, from: number, to: number) {
+  const staff = new Map((d.prepare("select id, name, role from staff").all() as { id: number; name: string; role: string }[]).map((s) => [s.id, s]));
+  type Work = Omit<Person, "tabs" | "carry" | "make" | "days" | "items"> & { tabs: Set<number>; carry: number[]; make: number[]; days: Map<number, PersonDay>; items: Map<string, number> };
+  const people = new Map<number, Work>();
+  const of = (id: unknown) => {
+    const s = staff.get(id as number);
+    if (!s) return null;
+    let p = people.get(s.id);
+    if (!p) people.set(s.id, (p = { ...s, tabs: new Set(), qty: 0, money: 0, served: 0, carry: [], made: 0, make: [], late: 0, cancelled: 0, days: new Map(), items: new Map() }));
+    return p;
+  };
+  const dayOf = (p: Work, at: number) => {
+    const start = dayStart(at);
+    let x = p.days.get(start);
+    if (!x) p.days.set(start, (x = { start, qty: 0, money: 0, served: 0, made: 0 }));
+    return x;
+  };
+  const live = "l.qty - coalesce((select sum(qty) from cancels where line_id = l.id and status = 'accepted'), 0)";
+
+  const dishes = new Map<string, { qty: number; money: number; make: number[] }>();
+  const dish = (name: string) => {
+    let x = dishes.get(name);
+    if (!x) dishes.set(name, (x = { qty: 0, money: 0, make: [] }));
+    return x;
+  };
+
+  const sold = d
+    .prepare(
+      `select l.name, l.waiter_id, l.changed_from, l.tab_id, b.closed_at, l.unit_price * (${live}) money, (${live}) * 1.0 / max(l.pieces, 1) qty
+       from tabs b join lines l on l.tab_id = b.id
+       where b.status = 'closed' and b.total > 0 and b.closed_at >= ? and b.closed_at < ? and l.status != 'cancelled'`,
+    )
+    .all(from, to) as { name: string; waiter_id: number; changed_from: string | null; tab_id: number; closed_at: number; money: number; qty: number }[];
+  const origin = d.prepare("select waiter_id, changed_from from lines where id = ?");
+  for (const r of sold) {
+    const x = dish(r.name);
+    x.qty += r.qty;
+    x.money += r.money;
+    // whoever fixes a choice later didn't make the sale
+    let first: { waiter_id: number; changed_from: string | null } = r;
+    while (first.changed_from) first = origin.get(first.changed_from) as typeof first;
+    const p = of(first.waiter_id);
+    if (!p) continue;
+    p.tabs.add(r.tab_id);
+    p.qty += r.qty;
+    p.money += r.money;
+    p.items.set(r.name, (p.items.get(r.name) ?? 0) + r.qty);
+    const day = dayOf(p, r.closed_at);
+    day.qty += r.qty;
+    day.money += r.money;
+  }
+
+  const worked = d
+    .prepare(
+      `select l.name, l.created_at, l.ready_at, l.ready_by, l.served_at, l.served_by, l.station = 'self' self,
+         case when l.pieces > 0 then 1 else l.qty - coalesce((select sum(qty) from cancels where line_id = l.id and status = 'accepted' and why is null and decided_at <= l.ready_at), 0) end qty
+       from lines l where l.ready_at >= ? and l.ready_at < ? and +l.status in ('ready', 'served')`,
+    )
+    .all(from, to) as { name: string; created_at: number; ready_at: number; ready_by: number | null; served_at: number | null; served_by: number | null; self: number; qty: number }[];
+  for (const r of worked) {
+    const took = Math.max(0, r.ready_at - r.created_at);
+    // what the waiter picks up themselves is ready the moment it's sent, so it says nothing about speed
+    if (!r.self) dish(r.name).make.push(took);
+    const cook = r.self ? null : of(r.ready_by);
+    if (cook) {
+      cook.made += r.qty;
+      cook.make.push(took);
+      if (took >= LATE.kitchen * 60_000) cook.late += r.qty;
+      dayOf(cook, r.ready_at).made += r.qty;
+    }
+    const w = r.served_at ? of(r.served_by) : null;
+    if (w) {
+      w.served += r.qty;
+      if (!r.self) w.carry.push(Math.max(0, r.served_at! - r.ready_at));
+      dayOf(w, r.served_at!).served += r.qty;
+    }
+  }
+
+  // asked to cancel and got it. pieces not used and swapped dishes aren't cancels
+  const gone = d
+    .prepare("select asked_by, count(*) n from cancels where status = 'accepted' and why is null and new_line is null and decided_at >= ? and decided_at < ? group by asked_by")
+    .all(from, to) as { asked_by: number; n: number }[];
+  for (const g of gone) {
+    const p = of(g.asked_by);
+    if (p) p.cancelled = g.n;
+  }
+
+  const sat = d
+    .prepare("select b.closed_at - b.opened_at t from tabs b join tables t on t.id = b.table_id where t.kind = 'table' and b.status = 'closed' and b.total > 0 and b.closed_at >= ? and b.closed_at < ?")
+    .all(from, to) as { t: number }[];
+  const list = bills(d, from, to);
+
+  return {
+    people: [...people.values()]
+      .map((p): Person => ({
+        ...p,
+        tabs: p.tabs.size,
+        qty: Math.round(p.qty),
+        carry: mid(p.carry),
+        make: mid(p.make),
+        days: [...p.days.values()].map((x) => ({ ...x, qty: Math.round(x.qty) })).sort((a, b) => b.start - a.start),
+        items: [...p.items].map(([name, qty]) => ({ name, qty: Math.round(qty) })).filter((i) => i.qty > 0).sort((a, b) => b.qty - a.qty).slice(0, 10),
+      }))
+      .sort((a, b) => b.money - a.money || b.made - a.made || b.served - a.served),
+    dishes: [...dishes].map(([name, x]): Dish => ({ name, qty: Math.round(x.qty), money: x.money, make: mid(x.make) })).sort((a, b) => b.qty - a.qty),
+    hours: byHour(list),
+    sat: mid(sat.map((x) => x.t)),
+    perBill: list.length ? Math.round(list.reduce((s, b) => s + b.total, 0) / list.length) : 0,
+  };
 }
 
 // hour of the Yangon clock, 0 to 23
