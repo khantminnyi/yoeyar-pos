@@ -3,7 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/icons";
+import { useClient } from "@/lib/live";
 import { roleName } from "@/lib/my";
+import { currentZoom, setZoom, ZOOMS } from "@/lib/zoom";
 
 export function PinPad({ staff }: { staff: { id: number; name: string; role: string }[] }) {
   const router = useRouter();
@@ -89,6 +91,7 @@ export function PinPad({ staff }: { staff: { id: number; name: string; role: str
             </button>
           ))}
         </div>
+        <Size />
       </section>
 
       {/* on a phone the dead keypad covered half the names, so it waits for one */}
@@ -119,6 +122,34 @@ export function PinPad({ staff }: { staff: { id: number; name: string; role: str
         </div>
       </section>
     </main>
+  );
+}
+
+// each tablet sets this once. on the login screen so it's there before anyone logs in
+function Size() {
+  const client = useClient();
+  const [z, setZ] = useState<number | null>(null);
+  if (!client) return null;
+  const now = z ?? currentZoom();
+  const at = ZOOMS.indexOf(now);
+  const go = (step: number) => {
+    const next = ZOOMS[(at < 0 ? ZOOMS.indexOf(1) : at) + step];
+    if (!next) return;
+    setZoom(next);
+    setZ(next);
+  };
+  const btn = "flex h-12 w-12 items-center justify-center rounded border border-line2 bg-white disabled:opacity-40";
+  return (
+    <div className="mt-6 flex items-center gap-2 text-mut">
+      <span className="leading-[1.8]">စာလုံး အကြီးအသေး</span>
+      <button className={btn} onClick={() => go(-1)} disabled={at === 0} aria-label="သေးမယ်">
+        <Icon name="minus" size={20} />
+      </button>
+      <span className="num w-14 text-center font-semibold text-ink">{Math.round(now * 100)}%</span>
+      <button className={btn} onClick={() => go(1)} disabled={at === ZOOMS.length - 1} aria-label="ကြီးမယ်">
+        <Icon name="plus" size={20} />
+      </button>
+    </div>
   );
 }
 

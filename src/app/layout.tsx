@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { OfflinePage } from "@/components/sw";
+import { cookies, headers } from "next/headers";
+import { ZOOM_KEY, zoomFor } from "@/lib/zoom";
 import "./globals.css";
 
 // the font files live in the repo (OFL, see fonts/OFL.txt). with next/font/google the build
@@ -15,13 +17,10 @@ export const metadata: Metadata = {
   icons: { apple: "/apple-touch-icon.png" },
 };
 
-export const viewport: Viewport = {
-  width: "device-width",
-  initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
-  themeColor: "#ffffff",
-};
+export async function generateViewport(): Promise<Viewport> {
+  const z = zoomFor((await cookies()).get(ZOOM_KEY)?.value, (await headers()).get("user-agent"));
+  return { width: "device-width", initialScale: z, minimumScale: z, maximumScale: z, userScalable: false, themeColor: "#ffffff" };
+}
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
