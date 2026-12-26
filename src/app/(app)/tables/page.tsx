@@ -23,7 +23,7 @@ export default function Tables() {
   const router = useRouter();
   const me = useMe();
   const { toast } = useFeedback();
-  const now = useNow();
+  const now = useNow(10_000);
   const client = useClient();
   const [opening, setOpening] = useState<number | "ta" | null>(null);
   const [menu, setMenu] = useState(false);

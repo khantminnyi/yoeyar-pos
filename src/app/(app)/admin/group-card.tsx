@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "@/components/icons";
 import type { EditGroup } from "@/lib/admin";
@@ -93,17 +93,7 @@ export function GroupCard({
                   placeholder="ရွေးစရာ"
                   className={`${box} min-w-0 flex-1 basis-40 ${optErr ? wrong : ""}`}
                 />
-                <input
-                  value={o.price || ""}
-                  inputMode="numeric"
-                  placeholder="အပိုဈေး"
-                  aria-label="အပိုဈေး"
-                  enterKeyHint="next"
-                  onFocus={(e) => e.target.select()}
-                  onChange={(e) => setOpt(oi, { price: Number(digits(e.target.value)) })}
-                  onKeyDown={(e) => onEnter(e, () => afterPrice(oi, e.currentTarget))}
-                  className={`${box} num w-28 ${optErr ? wrong : ""}`}
-                />
+                <AddonPrice price={o.price} bad={!!optErr} onChange={(price) => setOpt(oi, { price })} onEnterKey={(el) => afterPrice(oi, el)} />
                 <button onClick={() => setDefault(oi)} className={`${btn} ${o.isDefault ? pick(true) : "text-mut"}`}>
                   {o.isDefault ? <Icon name="check" size={16} /> : null}
                   ပုံမှန်
@@ -127,5 +117,38 @@ export function GroupCard({
         </button>
       </div>
     </div>
+  );
+}
+
+// some number keyboards have no minus key, so the sign is a button. typing one works too
+function AddonPrice({ price, bad, onChange, onEnterKey }: { price: number; bad: boolean; onChange: (n: number) => void; onEnterKey: (el: HTMLElement) => void }) {
+  const [less, setLess] = useState(price < 0);
+  const minus = price ? price < 0 : less;
+  const set = (n: number, neg: boolean) => {
+    setLess(neg);
+    onChange(n && neg ? -n : n);
+  };
+  return (
+    <span className="flex">
+      <button
+        type="button"
+        onClick={() => set(Math.abs(price), !minus)}
+        aria-label={minus ? "ဈေးလျှော့" : "ဈေးပေါင်း"}
+        className={`flex h-12 w-11 items-center justify-center rounded-l border border-r-0 border-line2 ${minus ? "bg-ink text-white" : "bg-white"}`}
+      >
+        <Icon name={minus ? "minus" : "plus"} size={18} />
+      </button>
+      <input
+        value={Math.abs(price) || ""}
+        inputMode="numeric"
+        placeholder={minus ? "လျှော့ဈေး" : "အပိုဈေး"}
+        aria-label={minus ? "လျှော့ဈေး" : "အပိုဈေး"}
+        enterKeyHint="next"
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => set(Number(digits(e.target.value)), /[-−]/.test(e.target.value) || minus)}
+        onKeyDown={(e) => onEnter(e, () => onEnterKey(e.currentTarget))}
+        className={`${box} num w-24 rounded-l-none ${bad ? wrong : ""}`}
+      />
+    </span>
   );
 }

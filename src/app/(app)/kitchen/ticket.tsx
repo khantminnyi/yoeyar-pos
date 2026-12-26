@@ -70,9 +70,9 @@ export const Ticket = memo(function Ticket({ t, tickedKey, fresh, canAct, mark }
             <span className="block w-full">
               <Remarks options={l.options} note={l.note} parcel={l.parcel} />
               {l.pendingCancel > 0 && (
-                <span className="mt-1 flex items-center gap-1 font-semibold text-cancel">
-                  <Icon name="bell" size={16} />
-                  {l.pendingCancel} ခု ဖျက်ချင်တယ်တဲ့
+                <span className={`mt-1 flex items-center gap-1 font-semibold ${l.changing ? "" : "text-cancel"}`}>
+                  <Icon name={l.changing ? "edit" : "bell"} size={16} />
+                  {l.changing ? "ပြောင်းချင်တယ်တဲ့၊ အပေါ်မှာ ဖြေပါ" : `${l.pendingCancel} ခု ဖျက်ချင်တယ်တဲ့`}
                 </span>
               )}
             </span>

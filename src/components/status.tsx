@@ -4,7 +4,8 @@ import type { Line } from "@/lib/views";
 type Look = { icon: IconName; text: string; cls: string };
 
 // one picture and one colour per state, used everywhere a line shows up
-export function lineLook(l: Pick<Line, "status" | "qty" | "pendingCancel" | "station">): Look {
+export function lineLook(l: Pick<Line, "status" | "qty" | "pendingCancel" | "station"> & { changing?: boolean }): Look {
+  if (l.changing) return { icon: "hourglass", text: "ပြောင်းဖို့ စောင့်နေ", cls: "border border-ink text-ink" };
   if (l.pendingCancel > 0) {
     return {
       icon: "hourglass",
@@ -25,7 +26,7 @@ export function lineLook(l: Pick<Line, "status" | "qty" | "pendingCancel" | "sta
   }
 }
 
-export function StatusPill({ l }: { l: Pick<Line, "status" | "qty" | "pendingCancel" | "station"> }) {
+export function StatusPill({ l }: { l: Pick<Line, "status" | "qty" | "pendingCancel" | "station"> & { changing?: boolean } }) {
   const s = lineLook(l);
   return (
     <span className={`inline-flex items-center gap-1.5 rounded px-2.5 py-0.5 text-[15px] font-semibold whitespace-nowrap ${s.cls}`}>

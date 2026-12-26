@@ -10,6 +10,7 @@ export type Step =
   | { at: number; what: "served"; who: string | null; name: string; qty: number }
   | { at: number; what: "cancelAsk"; who: string | null; name: string; qty: number }
   | { at: number; what: "cancelYes" | "cancelNo"; who: string | null; name: string; qty: number }
+  | { at: number; what: "changeAsk" | "changeYes" | "changeNo"; who: string | null; name: string; qty: number; to: string }
   | { at: number; what: "off" | "offUndone" | "counted" | "reopen" | "method" | "empty"; who: string | null; detail: string | null; amount: number }
   | { at: number; what: "paid"; who: string | null; amount: number; method: string | null }
   | { at: number; what: "joined"; who: null };
@@ -85,7 +86,10 @@ export function dayHistory(d: DB, start: number): Visit[] {
   const cancelled = new Map<string, number>();
   for (const c of cancels) if (c.status === "accepted") cancelled.set(c.line_id as string, (cancelled.get(c.line_id as string) ?? 0) + (c.qty as number));
 
-  for (const o of ordered.values()) {
+  const swapped = new Set(lines.filter((l) => l.changed_from).map((l) => l.id));
+  for (const [root, o] of ordered) {
+    // nobody ordered it twice, the change below tells what happened
+    if (swapped.has(root)) continue;
     steps.get(o.tab_id as number)!.push({
       at: o.created_at as number,
       what: "order",
@@ -114,6 +118,14 @@ export function dayHistory(d: DB, start: number): Visit[] {
   for (const c of cancels) {
     const s = steps.get(c.tab_id as number)!;
     const base = { name: c.name as string, qty: c.qty as number };
+    if (c.new_line) {
+      const p = JSON.parse(c.new_line as string) as { qty: number; options: PickedOption[]; note: string | null; parcel: boolean };
+      const to = [...(p.qty !== base.qty ? [`×${p.qty}`] : []), extraOf(JSON.stringify(p.options), p.note, p.parcel) || "ပုံမှန်"].join(" ");
+      s.push({ at: c.asked_at as number, what: "changeAsk", who: (c.asker as string) ?? null, ...base, to });
+      if (c.status !== "pending" && c.decided_at)
+        s.push({ at: c.decided_at as number, what: c.status === "accepted" ? "changeYes" : "changeNo", who: (c.decider as string) ?? null, ...base, to });
+      continue;
+    }
     s.push({ at: c.asked_at as number, what: "cancelAsk", who: (c.asker as string) ?? null, ...base });
     if (c.status !== "pending" && c.decided_at)
       s.push({ at: c.decided_at as number, what: c.status === "accepted" ? "cancelYes" : "cancelNo", who: (c.decider as string) ?? null, ...base });

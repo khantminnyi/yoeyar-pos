@@ -6,7 +6,7 @@ import { dayHistory } from "./history";
 import { lineTimes } from "./lines";
 import { seed } from "./seed";
 import * as shop from "./shop";
-import { board, kitchen, menu, ready, tab as tabView } from "./views";
+import { board, decisions, kitchen, menu, ready, tab as tabView } from "./views";
 
 let d: DB;
 const waiter = 3;
@@ -157,5 +157,93 @@ describe("times on a line", () => {
   it("counts both from the order", () => {
     expect(lineTimes(l, min(60))).toEqual(["12:00 က မှာတာ", "8 မိနစ်နဲ့ ရပြီ", "11 မိနစ်နဲ့ ပေးပြီး"]);
     expect(lineTimes({ ...l, status: "queued", readyAt: null, servedAt: null }, min(12))).toEqual(["12:00 က မှာတာ", "မှာထားတာ 12 မိနစ်"]);
+  });
+});
+
+describe("changing a sent line", () => {
+  const cook = 1;
+  const setup = () => {
+    const id = add({
+      price: 3000,
+      station: "food",
+      groups: [{ name: "အသား", multi: false, options: [{ name: "ပါ", price: 0, isDefault: true }, { name: "မပါ", price: -500, isDefault: false }] }],
+    });
+    const [meat, none] = menu(d).items.find((i) => i.id === id)!.groups[0].options.map((o) => o.id);
+    const { tabId } = shop.newTakeaway(d, waiter);
+    shop.sendRound(d, tabId, waiter, [{ id: "x", itemId: id, qty: 2, optionIds: [meat] }], 1000);
+    const ask = () => shop.askChange(d, "x", 2, { id: "x", itemId: id, qty: 2, optionIds: [none] }, waiter);
+    return { id, tabId, ask };
+  };
+
+  it("shows the counter old and new, and changes nothing until it says yes", () => {
+    const { tabId, ask } = setup();
+    const c = ask();
+    const k = kitchen(d, "food");
+    expect(k.cancels[0].to).toMatchObject({ qty: 2, options: [{ name: "မပါ" }] });
+    expect(k.tickets[0].lines.map((l) => [l.id, l.changing])).toEqual([["x", true]]);
+    expect(shop.billTotal(d, tabId)).toBe(6000);
+
+    shop.decideCancel(d, c, true, cook);
+    expect(shop.billTotal(d, tabId)).toBe(5000);
+    // the old one is replaced, not listed as cancelled, and the new one keeps its place in the queue
+    const now = tabView(d, tabId)!.lines;
+    expect(now).toHaveLength(1);
+    expect(now[0]).toMatchObject({ status: "queued", qty: 2, createdAt: 1000, unitPrice: 2500 });
+  });
+
+  it("leaves the line alone on a no", () => {
+    const { tabId, ask } = setup();
+    shop.decideCancel(d, ask(), false, cook);
+    expect(tabView(d, tabId)!.lines).toMatchObject([{ id: "x", status: "queued", qty: 2, changing: false }]);
+    expect(decisions(d, waiter, 0)).toMatchObject([{ accepted: false, change: true }]);
+    // and it can be asked again
+    shop.decideCancel(d, ask(), true, cook);
+    expect(shop.billTotal(d, tabId)).toBe(5000);
+  });
+
+  it("won't change to another item, or once it's served", () => {
+    const { ask } = setup();
+    const other = add({ name: "တခြား" });
+    expect(code(() => shop.askChange(d, "x", 2, { id: "x", itemId: other, qty: 1, optionIds: [] }, waiter))).toBe("bad_input");
+    shop.markReadyMany(d, ["x"], cook);
+    shop.markServed(d, "x", waiter);
+    expect(code(ask)).toBe("bad_state");
+  });
+
+  it("won't bring back a cup that already moved on, or ask two things at once", () => {
+    const { tabId, ask } = setup();
+    shop.markReadyOne(d, "x", cook);
+    expect(code(ask)).toBe("stale");
+    shop.askCancel(d, "x", 1, waiter);
+    expect(code(ask)).toBe("cancel_pending");
+    expect(shop.billTotal(d, tabId)).toBe(6000);
+  });
+
+  it("logs a changed then cancelled dish once when the table closes at 0", () => {
+    const { tabId, ask } = setup();
+    shop.decideCancel(d, ask(), true, cook);
+    const l = tabView(d, tabId)!.lines[0];
+    shop.decideCancel(d, shop.askCancel(d, l.id, 2, waiter), true, cook);
+    shop.closeTab(d, tabId, { methodId: null, expect: 0 }, 1);
+    expect(d.prepare("select amount from bill_log where what = 'empty'").get()).toEqual({ amount: 5000 });
+  });
+
+  it("tells the owner it changed, not that two were ordered", () => {
+    const { ask } = setup();
+    shop.decideCancel(d, ask(), true, cook);
+    const what = dayHistory(d, shop.dayStart()).flatMap((v) => v.steps.map((s) => s.what));
+    expect(what.filter((w) => w === "order").length).toBe(1);
+    expect(what).toContain("changeYes");
+    expect(what).not.toContain("cancelYes");
+  });
+});
+
+describe("choices that take money off", () => {
+  const less = (price: number) => [{ name: "အသား", multi: true, options: [{ name: "မပါ", price, isDefault: false }] }];
+  it("can't go below nothing, whichever end is edited", () => {
+    expect(code(() => add({ price: 1000, groups: less(-1500) }))).toBe("below_zero");
+    const id = add({ price: 1000, groups: less(-800) });
+    expect(code(() => admin.patchItem(d, id, { price: 500 }))).toBe("below_zero");
+    expect(admin.addGroupTo(d, { ...less(-300)[0], name: "ထပ်" }, [id])).toEqual({ added: 0, skipped: 1 });
   });
 });

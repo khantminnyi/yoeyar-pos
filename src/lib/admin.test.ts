@@ -99,7 +99,7 @@ describe("input checks", () => {
     expect(errorOf(() => admin.saveItem(d, { ...t, name: "  " }))).toMatchObject({ code: "no_name", extra: { field: "name" } });
     expect(errorOf(() => admin.saveItem(d, { ...t, name: "က".repeat(81) })).code).toBe("too_long");
     expect(errorOf(() => admin.saveItem(d, { ...t, price: 1.5 }))).toMatchObject({ code: "bad_price", extra: { field: "price" } });
-    const groups = t.groups.map((g, i) => (i === 0 ? { ...g, options: g.options.map((o, k) => (k === 2 ? { ...o, price: -1 } : o)) } : g));
+    const groups = t.groups.map((g, i) => (i === 0 ? { ...g, options: g.options.map((o, k) => (k === 2 ? { ...o, price: 1.5 } : o)) } : g));
     expect(errorOf(() => admin.saveItem(d, { ...t, groups })).extra).toEqual({ field: "option:0:2" });
   });
 

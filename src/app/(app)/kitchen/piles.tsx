@@ -76,7 +76,7 @@ export const PileCard = memo(function PileCard({ p, tickedKey, fresh, canAct, ma
                 {x.tableLabel}
               </span>
               <span className="num">×{on ? x.qty : n}</span>
-              {x.pendingCancel > 0 && !on && <Icon name="bell" size={18} className="animate-pulse text-cancel" />}
+              {x.pendingCancel > 0 && !on && <Icon name={x.changing ? "edit" : "bell"} size={18} className={`animate-pulse ${x.changing ? "" : "text-cancel"}`} />}
               {on && <Icon name="check" size={18} />}
             </button>
           );

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { tx, type DB } from "./db";
 import { dayStart } from "./my";
 
@@ -74,82 +75,116 @@ export function sendRound(d: DB, tabId: number, waiterId: number, lines: NewLine
     const tab = one(d, "select status from tabs where id = ?", tabId);
     if (!tab || tab.status !== "open") throw new ShopError("tab_closed", "table is not open");
 
-    const soldOut: string[] = [];
-    const prepared = fresh.map((l) => {
-      if (!Number.isInteger(l.qty) || l.qty < 1 || l.qty > 99) throw new ShopError("bad_qty", "bad quantity");
-      if (new Set(l.optionIds).size !== l.optionIds.length) throw new ShopError("dup_option", "same choice twice");
-      const item = one(
-        d,
-        `select i.id, i.name, i.price, i.parcel_extra, i.sold_out, i.pieces, ${GOES} station from items i
-         join categories c on c.id = i.category_id where i.id = ? and i.active = 1`,
-        l.itemId,
-      );
-      if (!item) throw new ShopError("no_item", "item not found");
-      if (isOut(item.sold_out, now)) soldOut.push(item.name as string);
-
-      const groups: { id: number; multi: boolean; name: string }[] = [];
-      const picked: PickedOption[] = l.optionIds.map((oid) => {
-        const o = one(
-          d,
-          `select o.name, o.price, o.is_default, o.sold_out, g.id gid, g.multi, g.name gname from options o
-           join option_groups g on g.id = o.group_id where o.id = ? and g.item_id = ?`,
-          oid,
-          l.itemId,
-        );
-        if (!o) throw new ShopError("bad_option", "option does not belong to item");
-        if (isOut(o.sold_out, now)) soldOut.push(`${item.name} (${o.name})`);
-        const g = { id: o.gid as number, multi: !!o.multi, name: o.gname as string };
-        groups.push(g);
-        return { group: g.name, name: o.name as string, price: o.price as number, isDefault: !!o.is_default };
-      });
-      for (const g of groups) {
-        if (!g.multi && groups.filter((x) => x.id === g.id).length > 1) throw new ShopError("too_many_options", "one choice only", g.name);
-      }
-      // a pick-one group always needs an answer. groups with nothing in them can't be answered, skip those
-      const unanswered = one(
-        d,
-        `select g.name from option_groups g where g.item_id = ? and g.multi = 0
-         and exists (select 1 from options where group_id = g.id)
-         and g.id not in (${groups.map((g) => g.id).join(",") || "0"}) order by g.sort, g.id`,
-        l.itemId,
-      );
-      if (unanswered) throw new ShopError("option_missing", "pick one", unanswered.name as string);
-      // parcel can cost more (cup, bag), so the extra is part of the line's price
-      const unit = (item.price as number) + picked.reduce((s, o) => s + o.price, 0) + (l.parcel ? (item.parcel_extra as number) : 0);
-      // 1 serving of 4 goes on the bill as 4 at a quarter of the price, so what comes back can just come off
-      const pieces = item.pieces as number;
-      return { l, item, picked, unit: pieces ? Math.round(unit / pieces) : unit, qty: pieces ? l.qty * pieces : l.qty, pieces };
-    });
-    if (soldOut.length) throw new ShopError("sold_out", "sold out", soldOut);
+    const prepared = prepare(d, fresh, now);
 
     const round = ((one(d, "select max(round) r from lines where tab_id = ?", tabId)!.r as number | null) ?? 0) + 1;
-    for (const p of prepared) {
-      // nobody has to make these, so they're ready to take the moment they're sent
-      const self = p.item.station === "self";
-      run(
-        d,
-        `insert into lines (id, tab_id, round, item_id, name, station, qty, unit_price, options, note, parcel, waiter_id, created_at, pieces, status, ready_at)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        p.l.id,
-        tabId,
-        round,
-        p.item.id as number,
-        p.item.name as string,
-        p.item.station as string,
-        p.qty,
-        p.unit,
-        JSON.stringify(p.picked),
-        p.l.note?.trim() || null,
-        p.l.parcel ? 1 : 0,
-        waiterId,
-        now,
-        p.pieces,
-        self ? "ready" : "queued",
-        self ? now : null,
-      );
-    }
+    for (const p of prepared) insertLine(d, tabId, round, p, waiterId, now, now);
     return { round, added: prepared.length };
   });
+}
+
+type Prepared = {
+  id: string;
+  itemId: number;
+  name: string;
+  station: Goes;
+  qty: number;
+  unit: number;
+  options: PickedOption[];
+  note: string | null;
+  parcel: boolean;
+  pieces: number;
+};
+
+// checks what the tablet picked against the menu as it is now, and prices it
+function prepare(d: DB, lines: NewLine[], now: number): Prepared[] {
+  const soldOut: string[] = [];
+  const prepared = lines.map((l) => {
+    if (!Number.isInteger(l.qty) || l.qty < 1 || l.qty > 99) throw new ShopError("bad_qty", "bad quantity");
+    if (new Set(l.optionIds).size !== l.optionIds.length) throw new ShopError("dup_option", "same choice twice");
+    const item = one(
+      d,
+      `select i.id, i.name, i.price, i.parcel_extra, i.sold_out, i.pieces, ${GOES} station from items i
+       join categories c on c.id = i.category_id where i.id = ? and i.active = 1`,
+      l.itemId,
+    );
+    if (!item) throw new ShopError("no_item", "item not found");
+    if (isOut(item.sold_out, now)) soldOut.push(item.name as string);
+
+    const groups: { id: number; multi: boolean; name: string }[] = [];
+    const picked: PickedOption[] = l.optionIds.map((oid) => {
+      const o = one(
+        d,
+        `select o.name, o.price, o.is_default, o.sold_out, g.id gid, g.multi, g.name gname from options o
+         join option_groups g on g.id = o.group_id where o.id = ? and g.item_id = ?`,
+        oid,
+        l.itemId,
+      );
+      if (!o) throw new ShopError("bad_option", "option does not belong to item");
+      if (isOut(o.sold_out, now)) soldOut.push(`${item.name} (${o.name})`);
+      const g = { id: o.gid as number, multi: !!o.multi, name: o.gname as string };
+      groups.push(g);
+      return { group: g.name, name: o.name as string, price: o.price as number, isDefault: !!o.is_default };
+    });
+    for (const g of groups) {
+      if (!g.multi && groups.filter((x) => x.id === g.id).length > 1) throw new ShopError("too_many_options", "one choice only", g.name);
+    }
+    // a pick-one group always needs an answer. groups with nothing in them can't be answered, skip those
+    const unanswered = one(
+      d,
+      `select g.name from option_groups g where g.item_id = ? and g.multi = 0
+       and exists (select 1 from options where group_id = g.id)
+       and g.id not in (${groups.map((g) => g.id).join(",") || "0"}) order by g.sort, g.id`,
+      l.itemId,
+    );
+    if (unanswered) throw new ShopError("option_missing", "pick one", unanswered.name as string);
+    // parcel can cost more (cup, bag), so the extra is part of the line's price
+    const unit = Math.max(0, (item.price as number) + picked.reduce((s, o) => s + o.price, 0) + (l.parcel ? (item.parcel_extra as number) : 0));
+    // 1 serving of 4 goes on the bill as 4 at a quarter of the price, so what comes back can just come off
+    const pieces = item.pieces as number;
+    return {
+      id: l.id,
+      itemId: item.id as number,
+      name: item.name as string,
+      station: item.station as Goes,
+      qty: pieces ? l.qty * pieces : l.qty,
+      unit: pieces ? Math.round(unit / pieces) : unit,
+      options: picked,
+      note: l.note?.trim() || null,
+      parcel: !!l.parcel,
+      pieces,
+    };
+  });
+  if (soldOut.length) throw new ShopError("sold_out", "sold out", soldOut);
+
+  return prepared;
+}
+
+function insertLine(d: DB, tabId: number, round: number, p: Prepared, waiterId: number, createdAt: number, now: number, from: string | null = null) {
+  // nobody has to make these, so they're ready to take the moment they're sent
+  const self = p.station === "self";
+  run(
+    d,
+    `insert into lines (id, tab_id, round, item_id, name, station, qty, unit_price, options, note, parcel, waiter_id, created_at, pieces, status, ready_at, changed_from)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    p.id,
+    tabId,
+    round,
+    p.itemId,
+    p.name,
+    p.station,
+    p.qty,
+    p.unit,
+    JSON.stringify(p.options),
+    p.note,
+    p.parcel ? 1 : 0,
+    waiterId,
+    createdAt,
+    p.pieces,
+    self ? "ready" : "queued",
+    self ? now : null,
+    from,
+  );
 }
 
 function line(d: DB, id: string) {
@@ -351,7 +386,7 @@ export function countUsed(d: DB, lineId: string, used: number, by: number, now =
   });
 }
 
-export type BillEvent = "counted" | "off" | "off_undone" | "reopen" | "method" | "cancelled" | "empty" | "float";
+export type BillEvent = "counted" | "off" | "off_undone" | "reopen" | "method" | "cancelled" | "changed" | "empty" | "float";
 
 // anything that changes money after the fact lands here, the owner reads it in the day view
 export function logBill(d: DB, what: BillEvent, tabId: number | null, by: number, amount: number, detail: string | null, now: number, lineId: string | null = null) {
@@ -362,12 +397,17 @@ function isOpenTab(d: DB, tabId: number) {
   return one(d, "select status from tabs where id = ?", tabId)?.status === "open";
 }
 
+// still on a counter (or waiting to be carried) at an open table, with this many nobody asked about yet
+function changeable(d: DB, lineId: string) {
+  const l = line(d, lineId);
+  if (!isOpenTab(d, l.tab_id as number)) throw new ShopError("tab_closed", "table is not open");
+  if (l.status !== "queued" && l.status !== "ready") throw new ShopError("bad_state", "can't cancel this one here");
+  return { l, left: liveQty(d, lineId) - pendingQty(d, lineId) };
+}
+
 export function askCancel(d: DB, lineId: string, qty: number, by: number, now = Date.now()) {
   return tx(d, () => {
-    const l = line(d, lineId);
-    if (!isOpenTab(d, l.tab_id as number)) throw new ShopError("tab_closed", "table is not open");
-    if (l.status !== "queued" && l.status !== "ready") throw new ShopError("bad_state", "can't cancel this one here");
-    const left = liveQty(d, lineId) - pendingQty(d, lineId);
+    const { l, left } = changeable(d, lineId);
     if (!Number.isInteger(qty) || qty < 1 || qty > left) throw new ShopError("bad_qty", "bad quantity");
     const r = run(d, "insert into cancels (line_id, qty, asked_by, asked_at) values (?, ?, ?, ?)", lineId, qty, by, now);
     const id = Number(r.lastInsertRowid);
@@ -377,7 +417,31 @@ export function askCancel(d: DB, lineId: string, qty: number, by: number, now = 
   });
 }
 
+// same dish, different choices. it's one question for the counter: yes swaps the line, no leaves it as it was
+// was = how many the waiter was looking at. a cup that went ready since would come back as an extra one
+export function askChange(d: DB, lineId: string, was: number, to: NewLine, by: number, now = Date.now()) {
+  return tx(d, () => {
+    const { l, left } = changeable(d, lineId);
+    if (pendingQty(d, lineId) > 0) throw new ShopError("cancel_pending", "one question at a time");
+    if (left < 1 || left !== was) throw new ShopError("stale", "the line is different now");
+    if (to.itemId !== l.item_id) throw new ShopError("bad_input", "a change stays the same item");
+    const [p] = prepare(d, [to], now);
+    const r = run(d, "insert into cancels (line_id, qty, asked_by, asked_at, new_line) values (?, ?, ?, ?, ?)", lineId, left, by, now, JSON.stringify(p));
+    const id = Number(r.lastInsertRowid);
+    if (l.station === "self") acceptCancel(d, id, lineId, by, now);
+    return id;
+  });
+}
+
 function acceptCancel(d: DB, cancelId: number, lineId: string, by: number, now: number) {
+  const c = one(d, "select new_line, asked_by from cancels where id = ?", cancelId)!;
+  if (c.new_line) {
+    const l = line(d, lineId);
+    // not started yet means the customer has been waiting since the first order, so it keeps its place in the queue
+    const since = l.status === "queued" ? (l.created_at as number) : now;
+    const to = { ...(JSON.parse(c.new_line as string) as Prepared), id: randomBytes(12).toString("hex") };
+    insertLine(d, l.tab_id as number, l.round as number, to, c.asked_by as number, since, now, lineId);
+  }
   run(d, "update cancels set status = 'accepted', decided_by = ?, decided_at = ? where id = ?", by, now, cancelId);
   if (liveQty(d, lineId) <= 0) run(d, "update lines set status = 'cancelled' where id = ?", lineId);
 }
@@ -395,7 +459,10 @@ export function decideCancel(d: DB, cancelId: number, accept: boolean, by: numbe
     // the kitchen answers these. when the till does it instead the owner should see it, food that
     // was made and paid for could disappear this way
     const role = one(d, "select role from staff where id = ?", by)?.role;
-    if (accept && (role === "cashier" || role === "owner"))
+    if (accept && c.new_line && (role === "cashier" || role === "owner")) {
+      const p = JSON.parse(c.new_line as string) as Prepared;
+      logBill(d, "changed", l.tab_id as number, by, p.unit * p.qty - (l.unit_price as number) * (c.qty as number), `${l.name} ×${c.qty}`, now);
+    } else if (accept && (role === "cashier" || role === "owner"))
       logBill(d, "cancelled", l.tab_id as number, by, (l.unit_price as number) * (c.qty as number), `${l.name} ×${c.qty}`, now);
   });
 }
@@ -523,7 +590,9 @@ export function closeTab(d: DB, tabId: number, pay: { methodId: number | null; e
       tabId,
     );
     if (total === 0) {
-      const was = one(d, "select coalesce(sum(unit_price * qty), 0) t from lines where tab_id = ?", tabId)!.t as number;
+      // a changed dish is in here twice, only what it became counts
+      const was = one(d, "select coalesce(sum(unit_price * qty), 0) t from lines l where tab_id = ? and not exists (select 1 from lines n where n.changed_from = l.id)", tabId)!
+        .t as number;
       if (was > 0) logBill(d, "empty", tabId, by, was, null, now);
     }
     retireTakeaway(d, tab.table_id as number);

@@ -29,6 +29,7 @@ export function Picker({
   parcelByDefault,
   confirmLabel,
   warning,
+  hint,
   onDone,
   onClose,
 }: {
@@ -38,6 +39,7 @@ export function Picker({
   parcelByDefault: boolean;
   confirmLabel: string;
   warning?: string;
+  hint?: string;
   onDone: (p: Picked) => void;
   onClose: () => void;
 }) {
@@ -89,6 +91,7 @@ export function Picker({
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {warning && <p className="rounded bg-alert px-3 py-2 font-semibold text-white">{warning}</p>}
+          {hint && <p className="text-mut">{hint}</p>}
 
           <div className="flex gap-2">
             <button onClick={() => setParcel(false)} className={seg(!parcel)}>
@@ -129,7 +132,7 @@ export function Picker({
                       {o.soldOut ? (
                         <span className="text-[15px] font-normal no-underline">ကုန်ပြီ</span>
                       ) : (
-                        o.price > 0 && <span className={`num text-[15px] font-normal ${on ? "text-white/80" : "text-mut"}`}>+{kyat(o.price)}</span>
+                        o.price !== 0 && <span className={`num text-[15px] font-normal ${on ? "text-white/80" : "text-mut"}`}>{o.price > 0 ? "+" : ""}{kyat(o.price)}</span>
                       )}
                     </button>
                   );

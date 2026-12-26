@@ -344,7 +344,7 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
       </header>
 
       {data && data.cancels.length > 0 && (
-        <div className="max-h-[40%] space-y-2 overflow-y-auto border-b border-cancel/30 bg-cancel-light px-4 py-2.5">
+        <div className={`max-h-[40%] space-y-2 overflow-y-auto border-b px-4 py-2.5 ${data.cancels.some((c) => !c.to) ? "border-cancel/30 bg-cancel-light" : "border-line bg-white"}`}>
           {data.cancels.map((c) => (
             <CancelRow key={c.id} c={c} canAct={canAct} />
           ))}

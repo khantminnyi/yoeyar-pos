@@ -17,6 +17,7 @@ type Act =
   | { type: "used"; lineId: string; used: number }
   | { type: "undoTakeOff"; cancelId: number }
   | { type: "askCancel"; lineId: string; qty: number }
+  | { type: "askChange"; lineId: string; was: number; to: shop.NewLine }
   | { type: "decideCancel"; cancelId: number; accept: boolean }
   | { type: "soldOut"; itemId: number; soldOut: boolean }
   | { type: "note"; tabId: number; note: string | null }
@@ -43,6 +44,7 @@ const allowed: Record<Act["type"], Role[]> = {
   takeOff: ["cashier", "owner"],
   undoTakeOff: ["cashier", "owner"],
   askCancel: floor,
+  askChange: floor,
   note: floor,
   move: floor,
   merge: floor,
@@ -122,6 +124,8 @@ function parse(b: unknown): Act {
       return { type: b.type, lineIds: list(b.lineIds, 200, key) } as Act;
     case "askCancel":
       return { type: "askCancel", lineId: key(b.lineId), qty: qty(b.qty, SENT_MAX) };
+    case "askChange":
+      return { type: "askChange", lineId: key(b.lineId), was: qty(b.was, SENT_MAX), to: newLine(b.to) };
     case "takeOff":
       return { type: "takeOff", lineId: key(b.lineId), qty: qty(b.qty, SENT_MAX), why: maybeText(b.why, 120) };
     case "used":
@@ -232,6 +236,9 @@ export async function POST(req: Request) {
         break;
       case "askCancel":
         out = once(key, who.id, () => ({ cancelId: shop.askCancel(d, a.lineId, a.qty, who.id) }));
+        break;
+      case "askChange":
+        out = once(key, who.id, () => ({ cancelId: shop.askChange(d, a.lineId, a.was, a.to, who.id) }));
         break;
       case "decideCancel":
         shop.decideCancel(d, a.cancelId, a.accept, who.id);

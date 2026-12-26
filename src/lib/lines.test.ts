@@ -22,6 +22,7 @@ function line(over: Partial<Line>): Line {
     unused: 0,
     servedAt: null,
     pendingCancel: 0,
+  changing: false,
     takenOff: 0,
     cancelId: null,
     unitPrice: 1000,

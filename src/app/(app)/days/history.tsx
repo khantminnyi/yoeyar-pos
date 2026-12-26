@@ -29,6 +29,7 @@ function logWords(e: LogEntry) {
   if (e.what === "counted") return `သုံးတာ ရေတယ် · ${d}`;
   if (e.what === "reopen") return `ရှင်းပြီးသား ပြန်ဖွင့်တယ်${d ? ` · ${d}` : ""}`;
   if (e.what === "cancelled") return `ဖျက်ဖို့ ပြောတာ ကိုယ်တိုင် ဖျက်တယ် · ${d}`;
+  if (e.what === "changed") return `ပြောင်းဖို့ ပြောတာ ကိုယ်တိုင် ပြောင်းတယ် · ${d}`;
   if (e.what === "empty") return "အော်ဒါရှိတဲ့ စားပွဲကို 0 ကျပ်နဲ့ ပိတ်တယ်";
   if (e.what === "float") return `စဖွင့်တဲ့ ငွေ · ${d}`;
   return `ငွေပေးနည်း ပြင်တယ် · ${d}`;

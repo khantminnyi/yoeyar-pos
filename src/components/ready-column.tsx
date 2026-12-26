@@ -43,7 +43,10 @@ function useAlerts(ready: ReadyLine[] | undefined, decided: Decision[] | undefin
       if (told.decided.has(x.id)) continue;
       told.decided.add(x.id);
       const where = tableName(x.tableLabel, x.tableKind);
-      if (x.accepted) toast(`${where} · ${x.name} ${x.qty} ခု ဖျက်ပြီးပြီ`, { icon: "xCircle", kind: "info", sound: "ok" });
+      if (x.change) {
+        if (x.accepted) toast(`${where} · ${x.name} ပြောင်းပြီးပြီ`, { icon: "edit", kind: "info", sound: "ok" });
+        else toast(`${where} · ${x.name} လုပ်ပြီးသားမို့ မပြောင်းဘူး`, { kind: "alert" });
+      } else if (x.accepted) toast(`${where} · ${x.name} ${x.qty} ခု ဖျက်ပြီးပြီ`, { icon: "xCircle", kind: "info", sound: "ok" });
       else toast(`${where} · ${x.name} လုပ်ပြီးသားမို့ မဖျက်ဘူး`, { kind: "alert" });
     }
   }, [decided, toast]);
@@ -374,9 +377,9 @@ function LineText({ r, failed }: { r: ReadyLine; failed: boolean }) {
       )}
       <Chips options={r.options} note={r.note} parcel={r.parcel} />
       {r.pendingCancel > 0 && (
-        <div className="mt-1 flex items-center gap-1 text-[15px] font-semibold text-cancel">
+        <div className={`mt-1 flex items-center gap-1 text-[15px] font-semibold ${r.changing ? "" : "text-cancel"}`}>
           <Icon name="hourglass" size={16} />
-          ဖျက်ဖို့ ပြောထားတယ်၊ မပေးနဲ့ဦး
+          {r.changing ? "ပြောင်းဖို့ ပြောထားတယ်၊ မပေးနဲ့ဦး" : "ဖျက်ဖို့ ပြောထားတယ်၊ မပေးနဲ့ဦး"}
         </div>
       )}
       {failed && <div className="text-[15px] font-semibold underline">မပေးရသေးဘူး။ ပြန်နှိပ်ပါ</div>}

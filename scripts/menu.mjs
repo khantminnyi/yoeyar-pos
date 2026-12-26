@@ -42,7 +42,7 @@ function parse(text) {
       const g = raw.trim().match(/^(.+?)(\+?):\s*(.+)$/);
       if (!g) fail(n, "a question looks like  name: a | b | c");
       const options = g[3].split("|").map((o) => {
-        const m = o.trim().match(new RegExp(`^(\\*?)(.+?)(?:\\s+(${NUM}))?$`));
+        const m = o.trim().match(new RegExp(`^(\\*?)(.+?)(?:\\s+(-?${NUM}))?$`));
         if (!m) fail(n, `can't read choice "${o.trim()}"`);
         return { name: m[2].trim(), price: m[3] ? toNumber(m[3]) : 0, isDefault: m[1] === "*" };
       });
@@ -84,7 +84,7 @@ if (second === "--check") {
     for (const it of c.items) {
       console.log(`  ${it.name}  ${it.price}${it.popular ? "  *" : ""}${it.parcel ? `  parcel +${it.parcel}` : ""}`);
       for (const g of it.groups)
-        console.log(`      ${g.name}${g.multi ? " (several)" : ""}: ${g.options.map((o) => `${o.isDefault ? "*" : ""}${o.name}${o.price ? ` +${o.price}` : ""}`).join(", ")}`);
+        console.log(`      ${g.name}${g.multi ? " (several)" : ""}: ${g.options.map((o) => `${o.isDefault ? "*" : ""}${o.name}${o.price ? ` ${o.price > 0 ? "+" : ""}${o.price}` : ""}`).join(", ")}`);
     }
   }
   console.log(`\n${cats.length} categories, ${count} items`);

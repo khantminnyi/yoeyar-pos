@@ -66,7 +66,7 @@ export function SentLine({
   const done = l.status === "served";
 
   return (
-    <div className={`border-b border-line px-3 py-2.5 transition-colors ${open ? "bg-brand-light" : l.pendingCancel > 0 ? "bg-cancel-light/60" : ""}`}>
+    <div className={`border-b border-line px-3 py-2.5 transition-colors ${open ? "bg-brand-light" : l.pendingCancel > 0 && !l.changing ? "bg-cancel-light/60" : ""}`}>
       <button onClick={canTouch ? onTap : undefined} className="-my-2.5 grid w-full grid-cols-[28px_minmax(0,1fr)_auto] items-start gap-x-2 py-2.5 text-left">
         <span className={`num text-lg font-bold ${dead ? "text-faint line-through" : done ? "font-normal text-mut" : ""}`}>{dead ? 0 : l.qty}</span>
         <span className={`min-w-0 text-[17px] leading-[1.8] ${dead ? "text-faint line-through" : done ? "text-mut" : "font-semibold"}`}>{l.name}</span>

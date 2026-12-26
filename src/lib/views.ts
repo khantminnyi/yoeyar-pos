@@ -37,6 +37,8 @@ export type Line = {
   takenOff?: number;
   offWhy?: string | null;
   cancelId: number | null;
+  // what was asked for is a change, the line isn't going away
+  changing: boolean;
   unitPrice: number;
   options: PickedOption[];
   note: string | null;
@@ -97,6 +99,8 @@ export type CancelAsk = {
   note: string | null;
   parcel: boolean;
   lineStatus: LineStatus;
+  // set when it should be made differently instead
+  to: { qty: number; options: PickedOption[]; note: string | null; parcel: boolean } | null;
   tableLabel: string;
   tableKind: "table" | "takeaway";
 };
@@ -143,8 +147,14 @@ const lineCols = `
     coalesce((select sum(qty) from cancels where line_id = l.id and status = 'accepted' and why is not null), 0) off_qty,
     coalesce((select sum(qty) from cancels where line_id = l.id and status = 'accepted' and why = '${UNUSED}'), 0) unused_qty,
     (select group_concat(distinct why) from cancels where line_id = l.id and status = 'accepted' and why is not null) off_why,
-    (select min(id) from cancels where line_id = l.id and status = 'pending') cancel_id`;
+    (select min(id) from cancels where line_id = l.id and status = 'pending') cancel_id,
+    exists(select 1 from cancels where line_id = l.id and status = 'pending' and new_line is not null) changing`;
 const lineSelect = `select ${lineCols} from lines l left join staff s on s.id = l.waiter_id`;
+
+function changedTo(json: string) {
+  const p = JSON.parse(json) as { qty: number; options: PickedOption[]; note: string | null; parcel: boolean };
+  return { qty: p.qty, options: p.options, note: p.note, parcel: p.parcel };
+}
 
 function toLine(r: Row): Line {
   return {
@@ -160,6 +170,7 @@ function toLine(r: Row): Line {
     takenOff: r.off_qty as number,
     offWhy: (r.off_why as string) ?? null,
     cancelId: (r.cancel_id as number) ?? null,
+    changing: !!r.changing,
     unitPrice: r.unit_price as number,
     options: JSON.parse(r.options as string),
     note: (r.note as string) ?? null,
@@ -226,7 +237,11 @@ export function tab(d: DB, tabId: number): TabView | null {
     )
     .get(tabId) as Row | undefined;
   if (!t || t.status !== "open") return null;
-  const lines = (d.prepare(`${lineSelect} where l.tab_id = ? order by l.round, l.created_at`).all(tabId) as Row[]).map(toLine);
+  const lines = (d.prepare(
+        // the old side of a change isn't a cancelled dish, the new line stands in its place
+        `${lineSelect} where l.tab_id = ? and not (l.status = 'cancelled' and exists(select 1 from lines n where n.changed_from = l.id))
+         order by l.round, l.created_at`,
+      ).all(tabId) as Row[]).map(toLine);
   return {
     tabId,
     tableId: t.table_id as number,
@@ -302,7 +317,7 @@ export function kitchen(d: DB, station: Station) {
   const cancels = (
     d
       .prepare(
-        `select c.id, c.line_id, c.qty, c.asked_at, s.name asked_by, l.name, l.options, l.note, l.parcel, l.status, t.label || coalesce(b.part, '') label, t.kind
+        `select c.id, c.line_id, c.qty, c.asked_at, c.new_line, s.name asked_by, l.name, l.options, l.note, l.parcel, l.status, t.label || coalesce(b.part, '') label, t.kind
          from cancels c join lines l on l.id = c.line_id join tabs b on b.id = l.tab_id join tables t on t.id = b.table_id
          left join staff s on s.id = c.asked_by
          where c.status = 'pending' and l.station = ? order by c.asked_at`,
@@ -319,6 +334,7 @@ export function kitchen(d: DB, station: Station) {
     note: (r.note as string) ?? null,
     parcel: !!r.parcel,
     lineStatus: r.status as LineStatus,
+    to: r.new_line ? changedTo(r.new_line as string) : null,
     tableLabel: r.label as string,
     tableKind: r.kind as "table" | "takeaway",
   }));
@@ -386,6 +402,7 @@ export function menu(d: DB): Menu {
 export type Decision = {
   id: number;
   accepted: boolean;
+  change: boolean;
   name: string;
   qty: number;
   tableLabel: string;
@@ -397,7 +414,7 @@ export function decisions(d: DB, staffId: number, since = Date.now() - 10 * 60_0
   return (
     d
       .prepare(
-        `select c.id, c.status, c.qty, l.name, t.label || coalesce(b.part, '') label, t.kind
+        `select c.id, c.status, c.qty, c.new_line, l.name, t.label || coalesce(b.part, '') label, t.kind
          from cancels c join lines l on l.id = c.line_id join tabs b on b.id = l.tab_id join tables t on t.id = b.table_id
          where c.asked_by = ? and c.status != 'pending' and c.decided_by is not c.asked_by and c.decided_at > ? order by c.decided_at`,
       )
@@ -405,6 +422,7 @@ export function decisions(d: DB, staffId: number, since = Date.now() - 10 * 60_0
   ).map((r) => ({
     id: r.id as number,
     accepted: r.status === "accepted",
+    change: !!r.new_line,
     name: r.name as string,
     qty: r.qty as number,
     tableLabel: r.label as string,

@@ -8,7 +8,7 @@ import { useMe } from "@/components/me";
 import { Offline } from "@/components/offline";
 import { ReadyColumn, TableBadge } from "@/components/ready-column";
 import { useFeedback } from "@/components/toast";
-import { addLine, type Draft, draftOut, itemOut, matchOptions, parseSaved, repeatInto, servings, setQty, stringifySaved, sweepDrafts, unitPrice } from "@/lib/draft";
+import { addLine, type Draft, draftOut, itemOut, matchOptions, parseSaved, repeatInto, sameKind, servings, setQty, stringifySaved, sweepDrafts, unitPrice } from "@/lib/draft";
 import { act, ActError, newId, useClient, useLive, useNow } from "@/lib/live";
 import { kyat, LATE, minutes, sat, tableName } from "@/lib/my";
 import type { Decision, Line, Menu, MenuItem, PayMethod, ReadyLine, TabView } from "@/lib/views";
@@ -36,7 +36,8 @@ export default function TabPage() {
 function Order({ tabId }: { tabId: number }) {
   const router = useRouter();
   const me = useMe();
-  const now = useNow();
+  // everything here counts in minutes, no need to redraw the order every second
+  const now = useNow(10_000);
   const { toast, confirm } = useFeedback();
   const { data, online, gone } = useLive<{
     tab: TabView;
@@ -64,6 +65,7 @@ function Order({ tabId }: { tabId: number }) {
     replace?: Line;
     start?: Partial<Picked>;
     warning?: string;
+    hint?: string;
   } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [sheet, setSheet] = useState<null | "move" | "merge" | "note" | { cancel: Line }>(null);
@@ -233,7 +235,12 @@ function Order({ tabId }: { tabId: number }) {
     setSending(true);
     setProblem(null);
     try {
-      await act({ type: "send", tabId, lines: batch });
+      const round = { type: "send", tabId, lines: batch };
+      // lines have their own ids, so a second try after a lost reply can't order twice
+      await act(round).catch((e) => {
+        if (e instanceof ActError) throw e;
+        return new Promise((ok) => setTimeout(ok, 1500)).then(() => act(round));
+      });
       if (alive.current) setDraft((cur) => cur.filter((d) => !sent.has(d.id)));
       else {
         try {
@@ -295,6 +302,45 @@ function Order({ tabId }: { tabId: number }) {
     } catch (e) {
       setProblem(e instanceof ActError && e.code !== "login" ? "ဖျက်လို့ မရတော့ဘူး။ ပေးပြီးသွားပြီ ဒါမှမဟုတ် ဖျက်ပြီးသွားပြီ" : "လိုင်းပြတ်နေတယ်။ ပြန်နှိပ်ပါ");
       toast("ဖျက်လို့ မရဘူး", { kind: "alert" });
+      return false;
+    }
+  }
+
+  async function change(l: Line, p: Picked) {
+    const it = l.itemId ? items.get(l.itemId) : undefined;
+    if (!it) return true;
+    const had = servings(l, l.qty - l.pendingCancel);
+    const m = matchOptions(it, l.options);
+    // only the count is different, that's an ordinary less or more
+    if (m.ok && sameKind({ itemId: it.id, ...p }, { itemId: it.id, optionIds: m.ids, note: l.note ?? "", parcel: l.parcel })) {
+      if (p.qty < had) return askCancel(l, l.qty - l.pendingCancel - p.qty * (l.pieces || 1));
+      if (p.qty > had) {
+        addDraft(it.id, { ...p, qty: p.qty - had });
+        toast(`${it.name} ${p.qty - had} ခု ထပ်ထည့်ပြီးပြီ။ ပို့မယ် နှိပ်ပါ`, { icon: "plus", kind: "info" });
+      }
+      return true;
+    }
+    try {
+      await act({ type: "askChange", lineId: l.id, was: l.qty - l.pendingCancel, to: { id: l.id, itemId: it.id, ...p } });
+      if (l.station === "self") toast(`${l.name} ပြောင်းပြီးပြီ`, { icon: "edit", kind: "info" });
+      else toast("ပြောင်းဖို့ ပြောပြီးပြီ", { icon: "hourglass", kind: "info" });
+      return true;
+    } catch (e) {
+      // the picker still has the old count in it, so trying again from there can't work
+      if (e instanceof ActError && (e.code === "stale" || e.code === "cancel_pending")) {
+        setProblem(e.code === "stale" ? "အော်ဒါ အခြေအနေ ပြောင်းသွားပြီ။ အမယ်ကို ပြန်နှိပ်ပြီး ပြင်ပါ" : "ဖျက်ဖို့ ပြောထားတာ အဖြေ မရသေးဘူး။ ပြီးမှ ပြင်ပါ");
+        toast("ပြောင်းလို့ မရသေးဘူး", { kind: "alert" });
+        return true;
+      }
+      const sold = e instanceof ActError && e.code === "sold_out";
+      setProblem(
+        sold
+          ? `ကုန်သွားပြီ: ${(e.extra as string[]).join("၊ ")}`
+          : e instanceof ActError && e.code !== "login"
+            ? "ပြောင်းလို့ မရတော့ဘူး။ ပေးပြီးသွားပြီ ဒါမှမဟုတ် ဖျက်ပြီးသွားပြီ"
+            : "လိုင်းပြတ်နေတယ်။ ပြန်နှိပ်ပါ",
+      );
+      toast("ပြောင်းလို့ မရဘူး", { kind: "alert" });
       return false;
     }
   }
@@ -447,7 +493,7 @@ function Order({ tabId }: { tabId: number }) {
                         item: it,
                         replace: l,
                         start: { optionIds: matchOptions(it, l.options).ids, note: l.note ?? "", qty: servings(l, l.qty - l.pendingCancel), parcel: l.parcel },
-                        warning: "အဟောင်းကို ဖျက်ဖို့ ပြောမယ်။ အသစ်က ပို့မယ် နှိပ်မှ ရောက်မယ်",
+                        hint: l.station === "self" ? undefined : "မလုပ်ရသေးရင် ပြောင်းမယ်။ လုပ်ပြီးသားဆိုရင် အရင်အတိုင်း ကျန်မယ်။",
                       });
                     setSelected(null);
                   }}
@@ -604,15 +650,16 @@ function Order({ tabId }: { tabId: number }) {
           parcelByDefault={!!parcelByDefault}
           start={picking.draftId ? draft.find((d) => d.id === picking.draftId) : picking.start}
           warning={picking.warning}
+          hint={picking.hint}
           confirmLabel={picking.draftId ? "ပြင်မယ်" : picking.replace ? "ပြောင်းမယ်" : "ထည့်မယ်"}
           onClose={() => setPicking(null)}
           onDone={async (p) => {
             const was = picking;
             setPicking(null);
             if (was.replace) {
-              const left = was.replace.qty - was.replace.pendingCancel;
               // didn't go through, open it again with what the waiter picked so they can tap again
-              if (left > 0 && !(await askCancel(was.replace, left))) return setPicking({ ...was, start: p });
+              if (!(await change(was.replace, p))) setPicking({ ...was, start: p });
+              return;
             }
             addDraft(was.item.id, p, was.draftId);
           }}

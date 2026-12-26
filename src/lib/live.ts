@@ -27,7 +27,7 @@ export class ActError extends Error {
 // only a quick second tap counts, later on it can be a new order for the same thing.
 // only for actions that would double up, the rest are fine to run twice
 const unsure = new Map<string, { key: string; at: number }>();
-const keyed = new Set(["takeOff", "takeaway", "split", "askCancel", "addMove", "ready"]);
+const keyed = new Set(["takeOff", "takeaway", "split", "askCancel", "askChange", "addMove", "ready"]);
 
 function tryKey(request: string) {
   const had = unsure.get(request);
@@ -196,7 +196,7 @@ export function useLive<T>(url: string | null) {
       again = false;
       const timer = setTimeout(() => ctrl.abort(), LOAD_WITHIN);
       try {
-        const res = await fetch(url, { cache: "no-store", signal: ctrl.signal });
+        const res = await fetch(url, { cache: "no-cache", signal: ctrl.signal });
         if (busy !== ctrl) return;
         learnClock(res);
         if (res.status === 401) return toLogin();

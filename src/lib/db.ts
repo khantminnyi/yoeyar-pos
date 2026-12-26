@@ -223,6 +223,9 @@ const added: [table: string, column: string, type: string][] = [
   ["items", "pieces", "integer not null default 0"],
   ["lines", "pieces", "integer not null default 0"],
   ["bill_log", "line_id", "text"],
+  // the waiter wants it different, not gone. what it turns into if the counter says yes
+  ["cancels", "new_line", "text"],
+  ["lines", "changed_from", "text"],
 ];
 
 function migrate(db: DB) {
@@ -233,6 +236,8 @@ function migrate(db: DB) {
     // cashiers could always close tables before this was a setting, don't take it away on upgrade
     if (column === "can_close") db.exec("update staff set can_close = 1 where role = 'cashier'");
   }
+  // not in schema, an older db doesn't have the column yet when that runs
+  db.exec("create index if not exists lines_changed on lines(changed_from)");
   if (!db.prepare("select 1 from pay_methods").get()) {
     const add = db.prepare("insert into pay_methods (name, cash, sort) values (?, ?, ?)");
     [["ငွေသား", 1], ["KBZPay", 0], ["AYA Pay", 0], ["Wave Pay", 0]].forEach(([n, c], i) => add.run(n, c, i));

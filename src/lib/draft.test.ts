@@ -45,6 +45,7 @@ function sent(over: Partial<Line> = {}): Line {
     servedAt: null,
     qty: 2,
     pendingCancel: 0,
+  changing: false,
     cancelId: null,
     unitPrice: 1500,
     options: [{ group: "ချိုမှု", name: "ချိုချိုလေး", price: 0, isDefault: false }],

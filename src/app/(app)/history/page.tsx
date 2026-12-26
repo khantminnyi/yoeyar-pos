@@ -32,6 +32,12 @@ function words(s: Step): { icon: IconName; text: string; tone?: string } {
       return { icon: "xCircle", text: `ဖျက်လိုက်တယ် · ${s.name}${x(s.qty)}`, tone: "text-cancel" };
     case "cancelNo":
       return { icon: "ban", text: `မဖျက်ဘူး · ${s.name}${x(s.qty)}` };
+    case "changeAsk":
+      return { icon: "edit", text: `ပြောင်းဖို့ ပြောတယ် · ${s.name}${x(s.qty)} → ${s.to}` };
+    case "changeYes":
+      return { icon: "edit", text: `ပြောင်းလိုက်တယ် · ${s.name}${x(s.qty)} → ${s.to}` };
+    case "changeNo":
+      return { icon: "ban", text: `မပြောင်းဘူး · ${s.name}${x(s.qty)}` };
     case "off":
       return { icon: "trash", text: `ဘီလ်ကနေ ဖယ်တယ် · ${s.detail ?? ""}`, tone: "text-cancel" };
     case "offUndone":

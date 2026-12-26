@@ -510,8 +510,9 @@ function Blocking({ l, canAnswer, onCut }: { l: Line; canAnswer: boolean; onCut:
     setBusy(true);
     try {
       await act({ type: "decideCancel", cancelId: l.cancelId, accept });
-      if (accept) onCut(l.pendingCancel);
-      toast(accept ? `${l.name} ဖျက်ပြီးပြီ` : `${l.name} ဘီလ်ထဲ ကျန်မယ်`);
+      // a change can move the total either way, so the bill asks to be checked again
+      if (accept && !l.changing) onCut(l.pendingCancel);
+      toast(accept ? `${l.name} ${l.changing ? "ပြောင်း" : "ဖျက်"}ပြီးပြီ` : `${l.name} ${l.changing ? "အရင်အတိုင်း" : "ဘီလ်ထဲ"} ကျန်မယ်`);
     } catch {
       toast("မဖြေရသေးဘူး။ ပြန်နှိပ်ပါ", { kind: "alert" });
     } finally {
@@ -526,10 +527,10 @@ function Blocking({ l, canAnswer, onCut }: { l: Line; canAnswer: boolean; onCut:
       {canAnswer && l.cancelId && (
         <span className="flex w-full gap-1.5">
           <button onClick={() => answer(false)} disabled={busy} className="min-h-12 flex-1 rounded border border-line2 px-3 font-semibold">
-            လုပ်ပြီးသား၊ မဖျက်နဲ့
+            {l.changing ? "လုပ်ပြီးသား၊ မပြောင်းနဲ့" : "လုပ်ပြီးသား၊ မဖျက်နဲ့"}
           </button>
-          <button onClick={() => answer(true)} disabled={busy} className="min-h-12 flex-1 rounded bg-cancel px-3 font-semibold text-white">
-            ဖျက်မယ်
+          <button onClick={() => answer(true)} disabled={busy} className={`min-h-12 flex-1 rounded px-3 font-semibold text-white ${l.changing ? "bg-ink" : "bg-cancel"}`}>
+            {l.changing ? "ပြောင်းမယ်" : "ဖျက်မယ်"}
           </button>
         </span>
       )}

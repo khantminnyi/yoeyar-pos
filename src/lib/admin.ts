@@ -136,6 +136,25 @@ function needPrice(n: unknown, field = "price") {
   return n;
 }
 
+// a choice can take money off (no meat), just never more than the dish costs
+function needAddon(n: unknown, field: string) {
+  if (typeof n !== "number" || !Number.isInteger(n) || Math.abs(n) > 10_000_000) throw new ShopError("bad_price", "bad price", { field });
+  return n;
+}
+
+const cheapest = (price: number, groups: { multi: boolean; options: { price: number }[] }[]) =>
+  groups.reduce((s, g) => {
+    const off = g.options.map((o) => o.price);
+    return s + (g.multi ? off.filter((x) => x < 0).reduce((a, b) => a + b, 0) : off.length ? Math.min(...off) : 0);
+  }, price);
+
+function groupsOf(d: DB, itemId: number) {
+  return all(d, "select id, multi from option_groups where item_id = ?", itemId).map((g) => ({
+    multi: !!g.multi,
+    options: all(d, "select price from options where group_id = ?", g.id as number).map((o) => ({ price: o.price as number })),
+  }));
+}
+
 function needId(n: unknown) {
   if (typeof n !== "number" || !Number.isInteger(n) || n < 1) throw new ShopError("bad_id", "bad id");
   return n;
@@ -262,7 +281,7 @@ function checkGroup(g: EditGroup, gi: number) {
   g.options.forEach((o, oi) => {
     if (!o || typeof o !== "object") throw new ShopError("bad_input", "bad option");
     needName(o.name, LIMIT.name, `option:${gi}:${oi}`);
-    needPrice(o.price, `option:${gi}:${oi}`);
+    needAddon(o.price, `option:${gi}:${oi}`);
   });
   if (!g.multi && g.options.filter((o) => o.isDefault).length > 1) throw new ShopError("two_defaults", "only one default", { field: `group:${gi}` });
 }
@@ -309,6 +328,10 @@ export function saveItem(d: DB, it: EditItem) {
         if (o.id !== undefined && !(g.id && one(d, "select 1 from options where id = ? and group_id = ?", needId(o.id), g.id)))
           throw new ShopError("bad_id", "option does not belong to this group");
     });
+    if (cheapest(price, it.groups) < 0) {
+      const gi = it.groups.findIndex((g) => g.options.some((o) => o.price < 0));
+      throw new ShopError("below_zero", "choices take off more than the price", { field: `option:${gi}:${it.groups[gi].options.findIndex((o) => o.price < 0)}` });
+    }
 
     const popular = it.popular === true ? 1 : 0;
     const active = it.active === false ? 0 : 1;
@@ -359,6 +382,7 @@ export function patchItem(d: DB, id: number, p: { price?: number; active?: boole
     if (p.price !== undefined) {
       const price = needPrice(p.price);
       needPieces(had.pieces, price);
+      if (cheapest(price, groupsOf(d, id)) < 0) throw new ShopError("below_zero", "choices take off more than the price", { field: "price" });
       run(d, "update items set price = ? where id = ?", price, id);
     }
     if (p.active !== undefined) run(d, "update items set active = ? where id = ?", p.active ? 1 : 0, id);
@@ -374,13 +398,14 @@ export function addGroupTo(d: DB, group: EditGroup, itemIds: number[]) {
     let added = 0;
     let skipped = 0;
     for (const id of new Set(itemIds.map(needId))) {
-      const it = one(d, "select pieces from items where id = ?", id);
+      const it = one(d, "select pieces, price from items where id = ?", id);
       if (!it) throw new ShopError("no_item", "item not found");
       const pieces = it.pieces as number;
       const uneven = pieces > 0 && group.options.some((o) => o.price % pieces);
       const same = one(d, "select 1 from option_groups where item_id = ? and name = ?", id, clean(group.name));
       const count = all(d, "select id from option_groups where item_id = ?", id).length;
-      if (same || uneven || count >= LIMIT.groups) skipped++;
+      const below = cheapest(it.price as number, [...groupsOf(d, id), group]) < 0;
+      if (same || uneven || below || count >= LIMIT.groups) skipped++;
       else {
         insertGroup(d, id, group, nextSort(d, "option_groups", "item_id = ?", id));
         added++;
