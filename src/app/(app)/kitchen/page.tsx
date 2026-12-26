@@ -328,8 +328,14 @@ function KitchenScreen({ station }: { station: "food" | "drink" }) {
         {canAct && (
           <button onClick={() => setSoldOutOpen(true)} className={head}>
             <Icon name="ban" size={20} />
-            ကုန်တာ မှတ်မယ်
+            ကုန်တာ၊ ကြာတာ
             {data && data.soldOut.length > 0 && <span className="num rounded bg-ink px-2 text-white">{data.soldOut.length}</span>}
+            {data && data.slow > 0 && (
+              <span className="flex items-center gap-1 rounded border border-ink px-1.5">
+                <Icon name="clock" size={15} />
+                <span className="num">{data.slow}</span>
+              </span>
+            )}
           </button>
         )}
         {counterLogin && (

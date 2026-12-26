@@ -71,8 +71,12 @@ export function ItemGrid({ items, counts, onTap }: { items: MenuItem[]; counts: 
                   ကုန်ပြီ
                 </span>
               ) : (
-                <span className="num text-mut">{kyat(i.price)}</span>
+                <span className="text-mut">
+                  <span className="num">{kyat(i.price)}</span>
+                  {i.pieces > 0 && <span className="text-[15px]"> · {i.pieces} ခု</span>}
+                </span>
               )}
+              {!out && i.slow > 0 && <SlowTag min={i.slow} />}
               {someOut && <span className="text-[15px] whitespace-nowrap text-mut">တချို့ကုန်</span>}
               {/* down here and not in the corner, so a name doesn't rewrap under someone's finger */}
               {n > 0 ? (
@@ -87,5 +91,14 @@ export function ItemGrid({ items, counts, onTap }: { items: MenuItem[]; counts: 
         );
       })}
     </div>
+  );
+}
+
+export function SlowTag({ min }: { min: number }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-sm border border-ink bg-white px-1.5 text-[15px] leading-[1.8] font-semibold whitespace-nowrap text-ink">
+      <Icon name="clock" size={15} />
+      {min} မိနစ် ကြာမယ်
+    </span>
   );
 }

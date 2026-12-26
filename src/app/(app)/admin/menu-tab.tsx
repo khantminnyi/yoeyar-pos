@@ -9,6 +9,7 @@ import { kyat, stationName } from "@/lib/my";
 import type { AdminView, EditItem } from "@/lib/admin";
 import type { Goes } from "@/lib/shop";
 import { useBack, useDiscard, useGuard } from "./guard";
+import { BulkSheet } from "./bulk-sheet";
 import { ItemForm } from "./item-form";
 import { btn, digits, errorText, field, FieldError, onEnter, pick, primary, send, wrong } from "./shared";
 
@@ -29,6 +30,7 @@ export function MenuTab({ data }: { data: AdminView }) {
   const [step, setStep] = useState<Step>("cats");
   const [q, setQ] = useState("");
   const [hiddenOnly, setHiddenOnly] = useState(false);
+  const [bulk, setBulk] = useState(false);
   const [catSheet, setCatSheet] = useState<CatDraft | null>(null);
   // prices from before this sitting, shown struck out next to the new one
   const [was, setWas] = useState<Record<number, number>>({});
@@ -229,6 +231,10 @@ export function MenuTab({ data }: { data: AdminView }) {
           <Icon name="eyeOff" size={16} />
           ဖျောက်ထားတာ <span className="num">{hiddenCount}</span>
         </button>
+        <button onClick={async () => (await guard.leave()) && (dropForm(), setBulk(true))} className={`${btn} shrink-0`}>
+          <Icon name="checks" size={16} />
+          အများကြီး ပြင်မယ်
+        </button>
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 lg:grid-cols-[230px_380px_minmax(0,1fr)]">
@@ -353,6 +359,8 @@ export function MenuTab({ data }: { data: AdminView }) {
           )}
         </section>
       </div>
+
+      {bulk && <BulkSheet data={data} startCat={wide ? null : (cat?.id ?? null)} onClose={() => setBulk(false)} />}
 
       {catSheet && (
         <CategorySheet

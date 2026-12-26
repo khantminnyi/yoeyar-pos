@@ -307,7 +307,7 @@ export function saveItem(d: DB, it: EditItem) {
     const name = needName(it.name, LIMIT.item, "name");
     const price = needPrice(it.price, "price");
     const parcel = needPrice(it.parcelExtra ?? 0, "parcel");
-    const station = it.station === null || it.station === undefined ? null : needGoes(it.station);
+    let station = it.station === null || it.station === undefined ? null : needGoes(it.station);
     const pieces = needPieces(it.pieces, price);
     if (pieces) {
       // extras are shared over the pieces too
@@ -318,6 +318,7 @@ export function saveItem(d: DB, it: EditItem) {
     }
     needId(it.categoryId);
     if (!one(d, "select 1 from categories where id = ?", it.categoryId)) throw new ShopError("no_category", "category not found");
+    if (station === goesOf(d, it.categoryId)) station = null;
     if (it.id !== undefined && !one(d, "select 1 from items where id = ?", needId(it.id))) throw new ShopError("no_item", "item not found");
     if (it.groups.length > LIMIT.groups) throw new ShopError("too_many", "too many groups", { max: LIMIT.groups });
     it.groups.forEach((g, gi) => {
@@ -386,6 +387,55 @@ export function patchItem(d: DB, id: number, p: { price?: number; active?: boole
       run(d, "update items set price = ? where id = ?", price, id);
     }
     if (p.active !== undefined) run(d, "update items set active = ? where id = ?", p.active ? 1 : 0, id);
+  });
+}
+
+const goesOf = (d: DB, categoryId: number) =>
+  one(d, "select case when self = 1 then 'self' else station end s from categories where id = ?", categoryId)!.s as Goes;
+
+export type Bulk = { station?: Goes; pieces?: number; priceBy?: number; parcelExtra?: number; categoryId?: number; popular?: boolean; active?: boolean };
+
+// the same change on many dishes. all of them or none, so nobody has to work out which ones it reached
+export function bulkItems(d: DB, itemIds: number[], p: Bulk) {
+  return tx(d, () => {
+    if (!Array.isArray(itemIds) || !itemIds.length || itemIds.length > LIMIT.copyTo || !p || typeof p !== "object") throw new ShopError("bad_input", "bad item list");
+    if (p.categoryId !== undefined && !one(d, "select 1 from categories where id = ?", needId(p.categoryId))) throw new ShopError("no_category", "category not found");
+    const goes = p.station === undefined ? undefined : needGoes(p.station);
+    const by = p.priceBy === undefined ? 0 : needAddon(p.priceBy, "priceBy");
+    const ids = [...new Set(itemIds.map(needId))];
+    for (const id of ids) {
+      const it = one(d, "select * from items where id = ?", id);
+      if (!it) throw new ShopError("no_item", "item not found");
+      try {
+        const price = needPrice((it.price as number) + by);
+        const pieces = needPieces(p.pieces ?? it.pieces, price);
+        const parcel = needPrice(p.parcelExtra ?? it.parcel_extra, "parcel");
+        const groups = groupsOf(d, id);
+        if (pieces && [parcel, ...groups.flatMap((g) => g.options.map((o) => o.price))].some((n) => n % pieces)) throw new ShopError("uneven", "price doesn't split evenly");
+        if (cheapest(price, groups) < 0) throw new ShopError("below_zero", "choices take off more than the price");
+        const cat = p.categoryId ?? (it.category_id as number);
+        if (cat !== it.category_id) run(d, "update items set sort = ? where id = ?", nextSort(d, "items", "category_id = ?", cat), id);
+        // only tidying the menu shouldn't send the tickets to another counter
+        const station = goes ?? (it.station as Goes | null) ?? goesOf(d, it.category_id as number);
+        run(
+          d,
+          "update items set price = ?, pieces = ?, parcel_extra = ?, category_id = ?, station = ?, popular = ?, active = ? where id = ?",
+          price,
+          pieces,
+          parcel,
+          cat,
+          station === goesOf(d, cat) ? null : station,
+          (p.popular ?? !!it.popular) ? 1 : 0,
+          (p.active ?? !!it.active) ? 1 : 0,
+          id,
+        );
+      } catch (e) {
+        // say which one is in the way
+        if (e instanceof ShopError) throw new ShopError(e.code, e.message, { ...(e.extra as object), item: it.name });
+        throw e;
+      }
+    }
+    return { done: ids.length };
   });
 }
 

@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { Icon } from "./icons";
 
-// top stays put above the scrolling part (a search box), high keeps the sheet clear of a keyboard
+// top stays put above the scrolling part (a search box), foot below it, high keeps the sheet clear of a keyboard
 export function Sheet({
   title,
   onClose,
@@ -11,6 +11,7 @@ export function Sheet({
   width = 560,
   top,
   high,
+  foot,
 }: {
   title: string;
   onClose: () => void;
@@ -18,6 +19,7 @@ export function Sheet({
   width?: number;
   top?: React.ReactNode;
   high?: boolean;
+  foot?: React.ReactNode;
 }) {
   useEscape(onClose);
   return (
@@ -35,6 +37,7 @@ export function Sheet({
         </div>
         {top && <div className="border-b border-line px-5 py-3">{top}</div>}
         <div className="min-h-0 overflow-y-auto p-5">{children}</div>
+        {foot && <div className="border-t border-line px-5 py-3">{foot}</div>}
       </div>
     </div>
   );

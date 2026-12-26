@@ -42,7 +42,13 @@ export function tableName(label: string, kind: "table" | "takeaway") {
 }
 
 // how long before something counts as late, in minutes
-export const LATE = { kitchen: 10, ready: 3 };
+export const LATE = { slow: 5, kitchen: 10, ready: 3 };
+
+// how worried to be about something the counter hasn't finished
+export function wait(since: number, now: number): "ok" | "slow" | "late" {
+  const m = minutes(since, now);
+  return m >= LATE.kitchen ? "late" : m >= LATE.slow ? "slow" : "ok";
+}
 
 export const roleName: Record<string, string> = {
   waiter: "စားပွဲထိုး",
@@ -56,3 +62,10 @@ export const stationName = { food: "မီးဖိုချောင်", drink
 
 // a table is yours if the owner gave it to you or you opened it. two people can share one
 export const isMine = (t: { staffIds: number[]; waiterId: number | null }, id: number) => t.waiterId === id || t.staffIds.includes(id);
+
+// a burmese keyboard types ၁၅၀၀
+export const digits = (s: string, max = 8) =>
+  s
+    .replace(/[၀-၉]/g, (c) => String(c.charCodeAt(0) - 0x1040))
+    .replace(/\D/g, "")
+    .slice(0, max);

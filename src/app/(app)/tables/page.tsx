@@ -10,7 +10,7 @@ import { LogoutButton, ReadyColumn } from "@/components/ready-column";
 import { Sheet } from "@/components/sheet";
 import { useFeedback } from "@/components/toast";
 import { act, isOffline, useClient, useLive, useNow } from "@/lib/live";
-import { dayStart, isMine, kyat, LATE, minutes, sat, waited } from "@/lib/my";
+import { dayStart, isMine, kyat, minutes, sat, wait, waited } from "@/lib/my";
 import type { BoardTable, Decision, PayMethod, ReadyLine, TabView } from "@/lib/views";
 import { PaySheet, usePay } from "../tab/[id]/pay";
 
@@ -220,20 +220,20 @@ function PayButton({ onClick }: { onClick: () => void }) {
 }
 
 function stateOf(t: BoardTable, now: number) {
-  const late = t.oldestWaitingAt !== null && t.waiting > 0 && minutes(t.oldestWaitingAt, now) >= LATE.kitchen;
-  return { late, lateMins: late ? minutes(t.oldestWaitingAt!, now) : 0 };
+  const w = t.oldestWaitingAt !== null && t.waiting > 0 ? wait(t.oldestWaitingAt, now) : "ok";
+  return { late: w === "late", slow: w === "slow", mins: w === "ok" ? 0 : minutes(t.oldestWaitingAt!, now) };
 }
 
 const fromYesterday = (t: BoardTable, now: number) => t.openedAt !== null && t.openedAt < dayStart(now);
 
 // every pill is short enough for the narrowest tile (150px less padding), and a long one shrinks instead of spilling out
 function Pills({ t, now }: { t: BoardTable; now: number }) {
-  const { late, lateMins } = stateOf(t, now);
+  const { late, slow, mins } = stateOf(t, now);
   return (
     <span className="flex min-w-0 flex-wrap gap-1.5">
-      {late && (
-        <Pill cls="bg-late text-white" icon="clock">
-          <span className="num">{waited(now - lateMins * 60_000, now)}</span>
+      {(late || slow) && (
+        <Pill cls={late ? "bg-late text-white" : "bg-slow-light text-slow"} icon="clock">
+          <span className="num">{waited(now - mins * 60_000, now)}</span>
         </Pill>
       )}
       {t.ready > 0 && (
@@ -241,7 +241,7 @@ function Pills({ t, now }: { t: BoardTable; now: number }) {
           <span className="num">{t.ready}</span> ရပြီ
         </Pill>
       )}
-      {t.waiting > 0 && !late && (
+      {t.waiting > 0 && !late && !slow && (
         <Pill cls="bg-wait-light text-wait" icon="pot">
           <span className="num">{t.waiting}</span> လုပ်နေ
         </Pill>

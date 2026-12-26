@@ -1,6 +1,6 @@
 import type { CancelAsk, KitchenTicket, Line, RecentLine } from "@/lib/views";
 
-export type Kitchen = { tickets: KitchenTicket[]; recent: RecentLine[]; cancels: CancelAsk[]; soldOut: { id: number; name: string }[] };
+export type Kitchen = { tickets: KitchenTicket[]; recent: RecentLine[]; cancels: CancelAsk[]; soldOut: { id: number; name: string }[]; slow: number };
 export type Where = { tableLabel: string; tableKind: "table" | "takeaway" };
 // one: a single portion of the first line, the rest of it stays on the counter
 export type Mark = (lines: (Line & Where)[], text: string, one?: boolean) => void;

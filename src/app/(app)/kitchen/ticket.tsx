@@ -33,9 +33,10 @@ export const Ticket = memo(function Ticket({ t, tickedKey, fresh, canAct, mark }
     <LateBox
       since={t.sentAt}
       base={`anim-in overflow-hidden rounded bg-white shadow-[var(--shadow-card)] ${fresh ? "anim-flash outline-4 outline-ink" : ""}`}
+      slow=""
       late="ring-2 ring-late"
     >
-      <LateBox since={t.sentAt} base="flex items-center gap-3 px-3 py-2" late="bg-late-light">
+      <LateBox since={t.sentAt} base="flex items-center gap-3 px-3 py-2" slow="bg-slow-light" late="bg-late-light">
         <TableBadge label={t.tableLabel} kind={t.tableKind} />
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold">{t.waiterName}</p>

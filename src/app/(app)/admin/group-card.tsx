@@ -121,7 +121,7 @@ export function GroupCard({
 }
 
 // some number keyboards have no minus key, so the sign is a button. typing one works too
-function AddonPrice({ price, bad, onChange, onEnterKey }: { price: number; bad: boolean; onChange: (n: number) => void; onEnterKey: (el: HTMLElement) => void }) {
+export function AddonPrice({ price, bad, onChange, onEnterKey }: { price: number; bad: boolean; onChange: (n: number) => void; onEnterKey: (el: HTMLElement) => void }) {
   const [less, setLess] = useState(price < 0);
   const minus = price ? price < 0 : less;
   const set = (n: number, neg: boolean) => {

@@ -41,7 +41,8 @@ export const PileCard = memo(function PileCard({ p, tickedKey, fresh, canAct, ma
       since={p.oldest}
       base={`anim-in rounded border-2 p-3 transition-colors ${fresh ? "anim-flash outline-4 outline-ink" : ""}`}
       calm={done ? "border-ready/40 bg-ready-light" : "border-line bg-white"}
-      late={done ? "border-ready/40 bg-ready-light" : "border-late bg-white"}
+      slow={done ? "border-ready/40 bg-ready-light" : "border-slow bg-slow-light"}
+      late={done ? "border-ready/40 bg-ready-light" : "border-late bg-late-light"}
     >
       <div className="flex items-start gap-3">
         <span className={`num flex min-h-14 min-w-14 items-center justify-center rounded px-2 text-3xl font-bold text-white ${done ? "bg-ready" : "bg-ink"}`}>

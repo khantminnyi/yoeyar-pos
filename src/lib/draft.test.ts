@@ -14,6 +14,7 @@ function item(over: Partial<MenuItem> = {}): MenuItem {
     parcelExtra: 0,
     popular: true,
     soldOut: false,
+    slow: 0,
     station: "drink",
     counter: "drink",
     pieces: 0,

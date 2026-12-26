@@ -5,7 +5,7 @@ import { Icon, type IconName } from "@/components/icons";
 import { StatusPill } from "@/components/status";
 import type { Draft } from "@/lib/draft";
 import { lineTimes } from "@/lib/lines";
-import { kyat } from "@/lib/my";
+import { kyat, wait } from "@/lib/my";
 import type { Line, MenuItem } from "@/lib/views";
 import { UsedCount } from "./used";
 
@@ -24,10 +24,13 @@ export function HeadBtn({ icon, onClick, children }: { icon: IconName; onClick: 
   );
 }
 
-export function RoundHead({ round, onRepeat }: { round: number; onRepeat?: () => void }) {
+export function RoundHead({ round, latest, onRepeat }: { round: number; latest: boolean; onRepeat?: () => void }) {
   return (
     <div className="flex items-center justify-between gap-2 bg-canvas px-4 py-1">
-      <span className="text-[15px] leading-[1.8] font-semibold text-mut">အကြိမ် {round}</span>
+      <span className="text-[15px] leading-[1.8] font-semibold text-mut">
+        အကြိမ် {round}
+        {latest && <b className="ml-2 inline-block whitespace-nowrap text-ink">နောက်ဆုံးမှာတာ</b>}
+      </span>
       {onRepeat && (
         <button
           onClick={onRepeat}
@@ -64,9 +67,10 @@ export function SentLine({
   const canTouch = (l.status === "queued" || l.status === "ready") && left > 0;
   const dead = l.status === "cancelled";
   const done = l.status === "served";
+  const age = l.status === "queued" ? wait(l.createdAt, now) : "ok";
 
   return (
-    <div className={`border-b border-line px-3 py-2.5 transition-colors ${open ? "bg-brand-light" : l.pendingCancel > 0 && !l.changing ? "bg-cancel-light/60" : ""}`}>
+    <div className={`border-b border-line px-3 py-2.5 transition-colors ${open ? "bg-brand-light" : l.pendingCancel > 0 && !l.changing ? "bg-cancel-light/60" : { ok: "", slow: "bg-slow-light", late: "bg-late-light" }[age]}`}>
       <button onClick={canTouch ? onTap : undefined} className="-my-2.5 grid w-full grid-cols-[28px_minmax(0,1fr)_auto] items-start gap-x-2 py-2.5 text-left">
         <span className={`num text-lg font-bold ${dead ? "text-faint line-through" : done ? "font-normal text-mut" : ""}`}>{dead ? 0 : l.qty}</span>
         <span className={`min-w-0 text-[17px] leading-[1.8] ${dead ? "text-faint line-through" : done ? "text-mut" : "font-semibold"}`}>{l.name}</span>
@@ -77,8 +81,9 @@ export function SentLine({
           </span>
         )}
         <span className="col-start-2 min-w-0 text-[14px] leading-[1.8] text-mut">
-          {lineTimes(l, now).map((t, i) => (
-            <span key={i} className="mr-2.5 inline-block whitespace-nowrap">
+          {lineTimes(l, now).map((t, i, all) => (
+            // the last one is how long it has been waiting
+            <span key={i} className={`mr-2.5 inline-block whitespace-nowrap ${age !== "ok" && i === all.length - 1 ? `font-bold ${age === "late" ? "text-late" : "text-slow"}` : ""}`}>
               {t}
             </span>
           ))}
@@ -177,6 +182,12 @@ export function DraftRow({
               </span>
             )}
             <Chips options={opts} note={d.note || null} parcel={d.parcel} />
+            {!out && item.slow > 0 && (
+              <span className="mt-0.5 flex items-start gap-1.5 text-[15px] leading-[1.8] font-semibold">
+                <Icon name="clock" size={16} className="mt-1.5 shrink-0" />
+                {item.slow} မိနစ်လောက် ကြာမယ်။ ဧည့်သည်ကို ပြောပါ
+              </span>
+            )}
           </span>
           <Icon name="edit" size={18} className="shrink-0 text-faint" />
         </button>

@@ -319,7 +319,7 @@ export function SoldOutRow({ have, out }: { have: string; out: string }) {
     `flex min-h-12 min-w-44 items-center justify-between gap-1.5 rounded border-2 px-3 text-lg font-semibold whitespace-nowrap ${on ? "border-ink bg-ink text-white" : "border-line2 bg-white"}`;
   return (
     <span className="flex flex-wrap gap-2">
-      <Plain icon="ban">ကုန်တာ မှတ်မယ်</Plain>
+      <Plain icon="ban">ကုန်တာ၊ ကြာတာ</Plain>
       <span className={chip(false)}>
         <span>{have}</span>
         <span className="text-[15px]">ရှိတယ်</span>

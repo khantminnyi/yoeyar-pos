@@ -224,6 +224,9 @@ const added: [table: string, column: string, type: string][] = [
   ["items", "pieces", "integer not null default 0"],
   ["lines", "pieces", "integer not null default 0"],
   ["bill_log", "line_id", "text"],
+  // still sold, but the counter says it takes about this many minutes right now
+  ["items", "slow_min", "integer not null default 0"],
+  ["items", "slow_at", "integer not null default 0"],
   // the waiter wants it different, not gone. what it turns into if the counter says yes
   ["cancels", "new_line", "text"],
   ["lines", "changed_from", "text"],

@@ -22,6 +22,9 @@
   --color-wait: #2f63d6;
   --color-late: #c55a11;
   --color-late-light: #fff4eb;
+  /* on its way to late. paler than the table yellow and always with a clock */
+  --color-slow: #7a5a00;
+  --color-slow-light: #fff0b8;
   --color-cancel: #c2261d;
   --color-cancel-light: #fdeeec;
   /* remarks are purple so they can't be read as the blue "waiting" */

@@ -27,7 +27,7 @@ export class ActError extends Error {
 // only a quick second tap counts, later on it can be a new order for the same thing.
 // only for actions that would double up, the rest are fine to run twice
 const unsure = new Map<string, { key: string; at: number }>();
-const keyed = new Set(["takeOff", "takeaway", "split", "askCancel", "askChange", "addMove", "ready"]);
+const keyed = new Set(["takeOff", "takeaway", "split", "askCancel", "askChange", "addMove", "ready", "bulk"]);
 
 function tryKey(request: string) {
   const had = unsure.get(request);

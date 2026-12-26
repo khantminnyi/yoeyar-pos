@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react";
 import { useNow } from "@/lib/live";
-import { clock, LATE, minutes } from "@/lib/my";
+import { clock, wait } from "@/lib/my";
 
 const NowCtx = createContext(0);
 
@@ -14,11 +14,11 @@ export function NowProvider({ children }: { children: React.ReactNode }) {
 
 export function Age({ since }: { since: number }) {
   const now = useContext(NowCtx);
-  return <span className={`num ${minutes(since, now) >= LATE.kitchen ? "text-late" : "text-mut"}`}>{clock(since, now)}</span>;
+  return <span className={`num ${{ ok: "text-mut", slow: "text-slow", late: "text-late" }[wait(since, now)]}`}>{clock(since, now)}</span>;
 }
 
-// colours its box once the order is late. the children are made by the row, so a tick doesn't redo them
-export function LateBox({ since, base, calm = "", late, children }: { since: number; base: string; calm?: string; late: string; children: React.ReactNode }) {
+// colours its box as the order gets old. the children are made by the row, so a tick doesn't redo them
+export function LateBox({ since, base, calm = "", slow, late, children }: { since: number; base: string; calm?: string; slow: string; late: string; children: React.ReactNode }) {
   const now = useContext(NowCtx);
-  return <div className={`${base} ${minutes(since, now) >= LATE.kitchen ? late : calm}`}>{children}</div>;
+  return <div className={`${base} ${{ ok: calm, slow, late }[wait(since, now)]}`}>{children}</div>;
 }

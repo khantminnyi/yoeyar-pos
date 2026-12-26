@@ -464,16 +464,45 @@ function Order({ tabId }: { tabId: number }) {
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
+          {/* newest on top, all the way down. what someone comes back to check is what was ordered last */}
+          {draft.length > 0 && (
+            <p className="flex justify-between bg-canvas px-4 py-1.5 text-[15px] leading-[1.8] font-bold text-brand-dark">
+              <span className="flex items-center gap-1.5">
+                <Icon name="send" size={16} />
+                အသစ် · မပို့ရသေး
+              </span>
+              <span className="num">{draftCount} ခု</span>
+            </p>
+          )}
+          {draft.map((d) => (
+            <DraftRow
+              key={d.id}
+              d={d}
+              item={items.get(d.itemId)}
+              out={outDraft.has(d.id)}
+              frozen={inflight.has(d.id)}
+              onMinus={() => (d.qty > 1 ? setDraft((cur) => setQty(cur, d.id, d.qty - 1, newId)) : removeDraft(d))}
+              onPlus={() => setDraft((cur) => setQty(cur, d.id, d.qty + 1, newId))}
+              onQty={() => setTyping(d.id)}
+              onEdit={() => {
+                const it = items.get(d.itemId);
+                if (it) setPicking({ item: it, draftId: d.id });
+              }}
+              onRemove={() => removeDraft(d)}
+            />
+          ))}
+
           {tab && tab.lines.length > 0 && (
             <p className="flex justify-between gap-2 px-4 pt-3 pb-1 text-[15px] leading-[1.8] font-semibold text-mut">
               <span>ပို့ပြီးသား · နှိပ်ရင် ပြင်လို့ရ</span>
               <span className="num whitespace-nowrap">{kyat(sentTotal)}</span>
             </p>
           )}
-          {[...rounds].map(([round, lines]) => (
+          {[...rounds].reverse().map(([round, lines], i) => (
             <div key={round}>
               <RoundHead
                 round={round}
+                latest={i === 0 && rounds.size > 1}
                 onRepeat={lines.some((l) => l.status !== "cancelled" && l.qty - l.pendingCancel > 0) ? () => repeat(lines) : undefined}
               />
               {lines.map((l) => (
@@ -501,33 +530,6 @@ function Order({ tabId }: { tabId: number }) {
                 />
               ))}
             </div>
-          ))}
-
-          {draft.length > 0 && (
-            <p className="mt-2 flex justify-between bg-canvas px-4 py-1.5 text-[15px] leading-[1.8] font-bold text-brand-dark">
-              <span className="flex items-center gap-1.5">
-                <Icon name="send" size={16} />
-                အသစ် · မပို့ရသေး
-              </span>
-              <span className="num">{draftCount} ခု</span>
-            </p>
-          )}
-          {draft.map((d) => (
-            <DraftRow
-              key={d.id}
-              d={d}
-              item={items.get(d.itemId)}
-              out={outDraft.has(d.id)}
-              frozen={inflight.has(d.id)}
-              onMinus={() => (d.qty > 1 ? setDraft((cur) => setQty(cur, d.id, d.qty - 1, newId)) : removeDraft(d))}
-              onPlus={() => setDraft((cur) => setQty(cur, d.id, d.qty + 1, newId))}
-              onQty={() => setTyping(d.id)}
-              onEdit={() => {
-                const it = items.get(d.itemId);
-                if (it) setPicking({ item: it, draftId: d.id });
-              }}
-              onRemove={() => removeDraft(d)}
-            />
           ))}
 
           {tab && tab.lines.length === 0 && draft.length === 0 && (

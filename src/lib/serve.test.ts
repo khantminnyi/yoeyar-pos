@@ -247,3 +247,71 @@ describe("choices that take money off", () => {
     expect(admin.addGroupTo(d, { ...less(-300)[0], name: "ထပ်" }, [id])).toEqual({ added: 0, skipped: 1 });
   });
 });
+
+describe("slow and sold out, several at once", () => {
+  const of = (id: number) => menu(d).items.find((i) => i.id === id)!;
+  it("a slow one can still be ordered, a sold out one can't", () => {
+    const [a, b] = [add({ name: "တစ်" }), add({ name: "နှစ်" })];
+    shop.markItems(d, [a, b], [], { slow: 20 });
+    expect([of(a).slow, of(b).slow, kitchen(d, "food").slow]).toEqual([20, 20, 2]);
+    order(a);
+
+    shop.markItems(d, [a, b], [], "out");
+    expect(of(a)).toMatchObject({ soldOut: true, slow: 0 });
+    expect(code(() => order(b, 1, "z"))).toBe("sold_out");
+
+    shop.markItems(d, [a, b], [], "ok");
+    expect(of(b)).toMatchObject({ soldOut: false, slow: 0 });
+  });
+
+  it("slow on everything leaves what ran out alone", () => {
+    const [a, b] = [add({ name: "တစ်" }), add({ name: "နှစ်" })];
+    shop.markItems(d, [a], [], "out");
+    expect(shop.markItems(d, [a, b], [], { slow: 20 })).toEqual({ skipped: 1 });
+    expect([of(a).soldOut, of(b).slow]).toEqual([true, 20]);
+  });
+
+  it("wears off by the next morning", () => {
+    const id = add();
+    shop.markItems(d, [id], [], { slow: 30 }, shop.dayStart() - 1000);
+    expect(of(id).slow).toBe(0);
+    expect(kitchen(d, "food").slow).toBe(0);
+  });
+});
+
+describe("the same change on many dishes", () => {
+  const all = (ids: number[]) => admin.view(d).items.filter((i) => ids.includes(i.id));
+  it("changes only what was asked", () => {
+    const ids = [add({ name: "တစ်", price: 1000 }), add({ name: "နှစ်", price: 2000, popular: true })];
+    admin.bulkItems(d, ids, { station: "self", pieces: 4, priceBy: 200 });
+    expect(all(ids)).toMatchObject([
+      { price: 1200, pieces: 4, station: "self", popular: false },
+      { price: 2200, pieces: 4, station: "self", popular: true },
+    ]);
+    // back to where the category goes, so it follows the category again
+    admin.bulkItems(d, ids, { station: "food" });
+    expect(all(ids).map((i) => i.station)).toEqual([null, null]);
+  });
+
+  it("moving to another category keeps the counter", () => {
+    d.exec("insert into categories (id, name, station, sort) values (99, 'အအေး', 'drink', 99)");
+    const id = add({ name: "တစ်" });
+    admin.bulkItems(d, [id], { categoryId: 99 });
+    expect(all([id])).toMatchObject([{ categoryId: 99, station: "food" }]);
+    // same as the category is no exception, from the form too
+    admin.saveItem(d, { ...all([id])[0], station: "drink" });
+    expect(all([id])[0].station).toBeNull();
+  });
+
+  it("does none of them when one can't, and says which", () => {
+    const ids = [add({ name: "တစ်", price: 1000 }), add({ name: "နှစ်", price: 1001 })];
+    let err: unknown;
+    try {
+      admin.bulkItems(d, ids, { pieces: 4 });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toMatchObject({ code: "uneven", extra: { item: "နှစ်" } });
+    expect(all(ids).map((i) => i.pieces)).toEqual([0, 0]);
+  });
+});

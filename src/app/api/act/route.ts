@@ -19,15 +19,14 @@ type Act =
   | { type: "askCancel"; lineId: string; qty: number }
   | { type: "askChange"; lineId: string; was: number; to: shop.NewLine }
   | { type: "decideCancel"; cancelId: number; accept: boolean }
-  | { type: "soldOut"; itemId: number; soldOut: boolean }
+  | { type: "mark"; itemIds: number[]; optionIds: number[]; as: shop.Mark }
   | { type: "note"; tabId: number; note: string | null }
   | { type: "move"; tabId: number; toTableId: number }
   | { type: "merge"; tabId: number; intoTabId: number }
   | { type: "close"; tabId: number; methodId: number | null; expect: number }
   | { type: "reopen"; tabId: number }
   | { type: "changePay"; tabId: number; methodId: number }
-  | { type: "split"; tabId: number }
-  | { type: "optionSoldOut"; optionId: number; soldOut: boolean };
+  | { type: "split"; tabId: number };
 
 const floor: Role[] = ["waiter", "cashier", "owner"];
 const kitchen: Role[] = ["food", "drink", "owner"];
@@ -53,13 +52,12 @@ const allowed: Record<Act["type"], Role[]> = {
   reopen: ["waiter", "cashier", "owner"],
   changePay: ["waiter", "cashier", "owner"],
   split: floor,
-  optionSoldOut: kitchen,
   ready: kitchen,
   readyMany: kitchen,
   unready: kitchen,
   // the cashier sits by the counter and can answer for it when the counter tablet is off
   decideCancel: [...kitchen, "cashier"],
-  soldOut: kitchen,
+  mark: kitchen,
 };
 
 class Bad extends Error {}
@@ -134,10 +132,13 @@ function parse(b: unknown): Act {
       return { type: "undoTakeOff", cancelId: id(b.cancelId) };
     case "decideCancel":
       return { type: "decideCancel", cancelId: id(b.cancelId), accept: flag(b.accept) };
-    case "soldOut":
-      return { type: "soldOut", itemId: id(b.itemId), soldOut: flag(b.soldOut) };
-    case "optionSoldOut":
-      return { type: "optionSoldOut", optionId: id(b.optionId), soldOut: flag(b.soldOut) };
+    case "mark": {
+      let as: shop.Mark;
+      if (b.as === "ok" || b.as === "out") as = b.as;
+      else if (isObj(b.as)) as = { slow: qty(b.as.slow, 180) };
+      else throw new Bad();
+      return { type: "mark", itemIds: list(b.itemIds, 500, id), optionIds: list(b.optionIds, 500, id), as };
+    }
     case "note":
       return { type: "note", tabId: id(b.tabId), note: maybeText(b.note, 200) };
     case "move":
@@ -175,8 +176,9 @@ export async function POST(req: Request) {
     // a counter login only touches its own counter's things
     if (who.role === "food" || who.role === "drink") {
       if (
-        a.type === "readyMany" &&
-        a.lineIds.some((id) => shop.stationOfLine(d, id) !== who.role)
+        (a.type === "readyMany" && a.lineIds.some((id) => shop.stationOfLine(d, id) !== who.role)) ||
+        (a.type === "mark" &&
+          (a.itemIds.some((id) => shop.stationOfItem(d, id) !== who.role) || a.optionIds.some((id) => shop.stationOfOption(d, id) !== who.role)))
       )
         return Response.json({ error: "not_allowed" }, { status: 403 });
       const st =
@@ -186,11 +188,7 @@ export async function POST(req: Request) {
             ? shop.stationOfLine(d, a.lineId)
             : a.type === "decideCancel"
               ? shop.stationOfCancel(d, a.cancelId)
-              : a.type === "soldOut"
-                ? shop.stationOfItem(d, a.itemId)
-                : a.type === "optionSoldOut"
-                  ? shop.stationOfOption(d, a.optionId)
-                  : who.role;
+              : who.role;
       if (st !== who.role)
         return Response.json({ error: "not_allowed" }, { status: 403 });
     }
@@ -243,8 +241,8 @@ export async function POST(req: Request) {
       case "decideCancel":
         shop.decideCancel(d, a.cancelId, a.accept, who.id);
         break;
-      case "soldOut":
-        shop.setSoldOut(d, a.itemId, a.soldOut);
+      case "mark":
+        out = shop.markItems(d, a.itemIds, a.optionIds, a.as);
         break;
       case "note":
         shop.setTabNote(d, a.tabId, a.note);
@@ -271,9 +269,6 @@ export async function POST(req: Request) {
         break;
       case "split":
         out = once(key, who.id, () => ({ tabId: shop.splitTab(d, a.tabId, who.id) }));
-        break;
-      case "optionSoldOut":
-        shop.setOptionSoldOut(d, a.optionId, a.soldOut);
         break;
     }
     changed();

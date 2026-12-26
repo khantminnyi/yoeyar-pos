@@ -49,12 +49,7 @@ export const primary = `flex min-h-12 items-center justify-center gap-1.5 rounde
 // ! because it sits on top of btn, which is already white
 export const pick = (on: boolean) => (on ? "!border-ink !bg-ink !text-white" : "border-line2 bg-white");
 
-// a burmese keyboard types ၁၅၀၀
-export const digits = (s: string, max = 8) =>
-  s
-    .replace(/[၀-၉]/g, (c) => String(c.charCodeAt(0) - 0x1040))
-    .replace(/\D/g, "")
-    .slice(0, max);
+export { digits } from "@/lib/my";
 
 export const onEnter = (e: React.KeyboardEvent, run: () => void) => {
   if (e.key !== "Enter" || e.nativeEvent.isComposing) return;

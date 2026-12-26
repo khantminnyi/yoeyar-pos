@@ -82,6 +82,7 @@ export function ItemForm({
     focusField(root.current, `group:${it.groups.length}`);
   }
 
+  const own = data.categories.find((c) => c.id === it.categoryId)?.station;
   // looked up fresh, someone may order it while the form is open
   const stored = data.items.find((i) => i.id === it.id);
   const sameName = data.items.find((i) => i.id !== it.id && i.categoryId === it.categoryId && norm(i.name) === norm(it.name) && norm(it.name));
@@ -239,12 +240,18 @@ export function ItemForm({
         <div>
           <p className={label}>ဘယ်ကို ပို့မလဲ</p>
           <div className="flex flex-wrap gap-2">
-            {([null, "food", "drink", "self"] as const).map((s) => (
-              <button key={s ?? "cat"} onClick={() => patch({ station: s })} className={`${btn} ${pick(it.station === s)}`}>
-                {s ? stationName[s] : "အမျိုးအစားအတိုင်း"}
+            {(["food", "drink", "self"] as const).map((s) => (
+              // same as the category is saved as nothing, so it still follows when the category is switched
+              <button key={s} onClick={() => patch({ station: s === own ? null : s })} className={`${btn} ${pick((it.station ?? own) === s)}`}>
+                {stationName[s]}
               </button>
             ))}
           </div>
+          {own && (
+            <p className="mt-1 text-[14px] leading-[1.8] text-mut">
+              {own === "self" ? "ဒီအမျိုးအစားကို ပုံမှန် စားပွဲထိုးက ကိုယ်တိုင် ယူတယ်" : `ဒီအမျိုးအစားက ပုံမှန် ${stationName[own]}ကို သွားတယ်`}
+            </p>
+          )}
         </div>
 
         <div data-field="pieces">

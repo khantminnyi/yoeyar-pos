@@ -1,5 +1,5 @@
 import type { DB } from "./db";
-import { dayStart, COUNTER, GOES, isOut, UNUSED, type Goes, type LineStatus, type PickedOption, type Station } from "./shop";
+import { dayStart, COUNTER, GOES, isOut, slowNow, UNUSED, type Goes, type LineStatus, type PickedOption, type Station } from "./shop";
 
 export type BoardTable = {
   id: number;
@@ -126,6 +126,8 @@ export type MenuItem = {
   parcelExtra: number;
   popular: boolean;
   soldOut: boolean;
+  // about how many minutes it takes right now, 0 = the usual
+  slow: number;
   station: Goes;
   // the counter that says when it ran out
   counter: Station;
@@ -351,7 +353,14 @@ export function kitchen(d: DB, station: Station) {
     )
     .all(station, Math.max(1, dayStart()), station, Math.max(1, dayStart())) as { id: number; name: string }[];
 
-  return { tickets: [...tickets.values()], recent, cancels, soldOut };
+  const slow = d
+    .prepare(
+      `select count(*) n from items i join categories c on c.id = i.category_id
+       where ${COUNTER} = ? and i.active = 1 and i.slow_min > 0 and i.slow_at >= ?`,
+    )
+    .get(station, Math.max(1, dayStart())) as { n: number };
+
+  return { tickets: [...tickets.values()], recent, cancels, soldOut, slow: slow.n };
 }
 
 export function menu(d: DB): Menu {
@@ -373,6 +382,7 @@ export function menu(d: DB): Menu {
     parcelExtra: r.parcel_extra as number,
     popular: !!r.popular,
     soldOut: isOut(r.sold_out),
+    slow: isOut(r.sold_out) ? 0 : slowNow(r.slow_min, r.slow_at),
     station: r.goes as Goes,
     counter: r.counter as Station,
     pieces: r.pieces as number,

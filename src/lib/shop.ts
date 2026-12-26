@@ -511,6 +511,28 @@ function freePart(d: DB, tableId: number, now: number) {
   return next;
 }
 
+export type Mark = "ok" | "out" | { slow: number };
+
+// slow is for whole dishes, a single choice is either there or it isn't
+export function markItems(d: DB, itemIds: number[], optionIds: number[], as: Mark, now = Date.now()) {
+  const out = as === "out" ? now : 0;
+  const slow = typeof as === "object" ? as.slow : 0;
+  if (slow && optionIds.length) throw new ShopError("bad_input", "a choice can't be slow");
+  return tx(d, () => {
+    let skipped = 0;
+    for (const id of itemIds) {
+      // ticking everything as slow mustn't bring back what already ran out
+      if (slow && isOut(d.prepare("select sold_out s from items where id = ?").get(id)?.s, now)) skipped++;
+      else run(d, "update items set sold_out = ?, slow_min = ?, slow_at = ? where id = ?", out, slow, slow ? now : 0, id);
+    }
+    for (const id of optionIds) setOptionSoldOut(d, id, as === "out", now);
+    return { skipped };
+  });
+}
+
+// wears off at 5am like sold out does
+export const slowNow = (min: unknown, at: unknown, now = Date.now()) => (isOut(at, now) ? (min as number) : 0);
+
 export function setOptionSoldOut(d: DB, optionId: number, soldOut: boolean, now = Date.now()) {
   run(d, "update options set sold_out = ? where id = ?", soldOut ? now : 0, optionId);
 }

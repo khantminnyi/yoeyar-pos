@@ -2,6 +2,7 @@ import { isRemote, me, sameOrigin, shopDb } from "@/lib/auth";
 import { backupNow } from "@/lib/backup";
 import { changed } from "@/lib/bus";
 import * as admin from "@/lib/admin";
+import { once } from "@/lib/once";
 import { ShopError, type Goes, type Station } from "@/lib/shop";
 
 type Act =
@@ -14,6 +15,7 @@ type Act =
   | { type: "patchItem"; id: number; price?: number; active?: boolean }
   | { type: "moveCategory"; id: number; dir: -1 | 1 }
   | { type: "addGroup"; group: admin.EditGroup; itemIds: number[] }
+  | { type: "bulk"; itemIds: number[]; set: admin.Bulk }
   | { type: "addNote"; station: Station; text: string }
   | { type: "deleteNote"; id: number }
   | { type: "staff"; staff: admin.EditStaff }
@@ -76,6 +78,10 @@ export async function POST(req: Request) {
         break;
       case "addGroup":
         out = admin.addGroupTo(d, a.group, a.itemIds);
+        break;
+      case "bulk":
+        // a price rise must not land twice when the reply got lost
+        out = once(req.headers.get("x-try"), who.id, () => admin.bulkItems(d, a.itemIds, a.set));
         break;
       case "addNote":
         admin.addNote(d, a.station, a.text);
