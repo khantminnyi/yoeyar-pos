@@ -175,6 +175,7 @@ create index if not exists cancels_line on cancels(line_id, status);
 create index if not exists cancels_decided on cancels(asked_by, decided_at);
 create index if not exists lines_tab_status on lines(tab_id, status);
 create index if not exists lines_ready_at on lines(ready_at);
+create index if not exists lines_item on lines(item_id);
 create index if not exists tabs_status_closed on tabs(status, closed_at);
 `;
 

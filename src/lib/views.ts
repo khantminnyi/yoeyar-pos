@@ -300,12 +300,13 @@ export function kitchen(d: DB, station: Station) {
     tk.lines.push(toLine(r));
   }
 
+  // the + keeps sqlite off the status index. nearly every line ever sold is 'served', so it read a year of them each time
   const recent = (
     d
       .prepare(
         `select ${lineCols}, t.label || coalesce(b.part, '') tlabel, t.kind tkind from lines l
          left join staff s on s.id = l.waiter_id join tabs b on b.id = l.tab_id join tables t on t.id = b.table_id
-         where l.station = ? and l.status in ('ready','served') and l.ready_at > ? order by l.ready_at desc limit 12`,
+         where l.station = ? and +l.status in ('ready','served') and l.ready_at > ? order by l.ready_at desc limit 12`,
       )
       .all(station, Date.now() - 15 * 60_000) as Row[]
   ).map((r): RecentLine => ({

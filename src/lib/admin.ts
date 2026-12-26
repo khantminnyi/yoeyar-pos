@@ -58,7 +58,7 @@ export function view(d: DB, meId = 0): AdminView {
   const groups = all(d, "select id, item_id, name, multi from option_groups order by sort, id");
   const options = all(d, "select id, group_id, name, price, is_default from options order by sort, id");
   const tablesOf = all(d, "select x.staff_id, x.table_id from staff_tables x join tables t on t.id = x.table_id and t.active = 1 order by t.sort, t.id");
-  const ordered = new Set(all(d, "select distinct item_id from lines").map((r) => r.item_id));
+  const ordered = new Set(all(d, "select id from items i where exists (select 1 from lines where item_id = i.id)").map((r) => r.id));
   return {
     categories: all(d, "select id, name, case when self = 1 then 'self' else station end station from categories order by sort, id").map((r) => ({
       id: r.id as number,
