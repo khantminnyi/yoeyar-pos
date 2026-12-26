@@ -328,7 +328,7 @@ function Order({ tabId }: { tabId: number }) {
     } catch (e) {
       // the picker still has the old count in it, so trying again from there can't work
       if (e instanceof ActError && (e.code === "stale" || e.code === "cancel_pending")) {
-        setProblem(e.code === "stale" ? "အော်ဒါ အခြေအနေ ပြောင်းသွားပြီ။ အမယ်ကို ပြန်နှိပ်ပြီး ပြင်ပါ" : "ဖျက်ဖို့ ပြောထားတာ အဖြေ မရသေးဘူး။ ပြီးမှ ပြင်ပါ");
+        setProblem(e.code === "stale" ? "မပြောင်းရသေးဘူး။ အမယ်ကို ပြန်နှိပ်ပြီး ပြန်ပြင်ပါ" : "အရင် ပြောထားတာ အဖြေ မရသေးဘူး။ အဖြေရမှ ပြင်ပါ");
         toast("ပြောင်းလို့ မရသေးဘူး", { kind: "alert" });
         return true;
       }
