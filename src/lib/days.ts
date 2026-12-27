@@ -294,6 +294,7 @@ export function reopenDay(d: DB, start: unknown, now = Date.now()) {
   });
 }
 
+export const ITEMS_ALL = 1000;
 export type ItemSum = { name: string; qty: number; money: number };
 
 // accepted cancels come off the qty, same as billTotal. four samosas are one plate here, or they'd top the list every day
@@ -578,10 +579,18 @@ function dayLines(d: DB, from: number, to: number, now: number): DayLine[] {
     });
 }
 
+// "2026-12-27" from a date box to the start of that shop day
+export function dayOf(v: unknown): number | null {
+  if (typeof v !== "string" || !/^20\d\d-\d\d-\d\d$/.test(v)) return null;
+  const ms = Date.parse(`${v}T05:00:00+06:30`);
+  return Number.isNaN(ms) || ymd(ms) !== v ? null : ms;
+}
+
 export function rangeBounds(key: unknown, now = Date.now()): { from: number; to: number } | null {
   const today = dayStart(now);
   if (key === "today") return { from: today, to: today + DAY };
   if (key === "yesterday") return { from: today - DAY, to: today };
+  if (key === "lastweek") return rangeBounds("week", now - 7 * DAY);
   if (key === "week") {
     // monday first. 1 Jan 1970 was a thursday
     const sinceMonday = (Math.floor((today + YANGON) / DAY) + 3) % 7;
@@ -620,13 +629,13 @@ export function range(d: DB, from: number, to: number, now = Date.now()) {
 }
 
 // excel and sheets run a cell that starts with these as a formula
-function cell(v: string | number) {
+export function cell(v: string | number) {
   let s = String(v);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
-const ymd = (ms: number) => new Date(ms + YANGON).toISOString().slice(0, 10);
+export const ymd = (ms: number) => new Date(ms + YANGON).toISOString().slice(0, 10);
 const hm = (ms: number) => new Date(ms + YANGON).toISOString().slice(11, 16);
 
 export function csv(d: DB, from: number, to: number) {

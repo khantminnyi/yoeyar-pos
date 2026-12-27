@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { DB } from "./db";
+import { writeReports } from "./reports";
 
 // only files that look exactly like this are ever listed, copied or deleted
 export const NAME = /^shop-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})\.db$/;
@@ -126,6 +127,13 @@ export function makeBackup(d: DB, where: Dirs, now = Date.now()): { name: string
   }
   prune(where.local, now);
   problems.extra = syncExtra(where, now);
+  if (where.extra && !problems.extra) {
+    try {
+      writeReports(d, path.join(where.extra, "reports"), now);
+    } catch (e) {
+      problems.extra = msg(e);
+    }
+  }
   return { name, problems };
 }
 

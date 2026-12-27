@@ -43,6 +43,12 @@ still by hand: the router (below) and the tablets.
   SHOP_BACKUP_DIR=E:\yoeyar-backups
   SHOP_BACKUP_DIR=/media/shop/USB/yoeyar-backups
   ```
+  for google drive, install Drive for desktop on the laptop, sign in, make a folder in My Drive and use that instead
+  ```
+  SHOP_BACKUP_DIR=G:\My Drive\yoeyar
+  ```
+  the copies in there have everyone's pin in them, so never share that folder. the `reports` folder inside has plain spreadsheets (days, weeks, months, dishes, stock) and that one is fine to share
+
   the owner screen says if it can't write there. on windows give the stick a fixed letter in disk management so it doesn't move
 
 ### the desktop icon, windows

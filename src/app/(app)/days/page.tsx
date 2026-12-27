@@ -4,13 +4,14 @@ import Link from "next/link";
 import { useState } from "react";
 import { Icon } from "@/components/icons";
 import { useMe } from "@/components/me";
+import { Compare } from "./compare";
 import { Drawer } from "./drawer";
 import { History } from "./history";
 import { Staff } from "./staff";
 
 export default function DaysPage() {
   const me = useMe();
-  const [view, setView] = useState<"drawer" | "history" | "staff">("drawer");
+  const [view, setView] = useState<"drawer" | "history" | "compare" | "staff">("drawer");
   const [jump, setJump] = useState<number | null>(null);
 
   if (me.role !== "owner" && me.role !== "cashier") {
@@ -33,8 +34,8 @@ export default function DaysPage() {
         </Link>
         <h1 className="text-2xl leading-[1.8] font-bold">ငွေစာရင်း</h1>
         {me.role === "owner" && (
-          <div className="flex gap-2">
-            {([["drawer", "ဒီနေ့ အံဆွဲ"], ["history", "မှတ်တမ်း"], ["staff", "ဝန်ထမ်း၊ အချိန်"]] as const).map(([k, label]) => (
+          <div className="flex flex-wrap gap-2">
+            {([["drawer", "ဒီနေ့ အံဆွဲ"], ["history", "မှတ်တမ်း"], ["compare", "အရောင်း၊ အဝယ်"], ["staff", "ဝန်ထမ်း၊ အချိန်"]] as const).map(([k, label]) => (
               <button
                 key={k}
                 onClick={() => {
@@ -56,6 +57,8 @@ export default function DaysPage() {
             setView("history");
           }}
         />
+      ) : view === "compare" ? (
+        <Compare />
       ) : view === "staff" ? (
         <Staff />
       ) : (

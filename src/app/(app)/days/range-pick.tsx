@@ -6,6 +6,7 @@ const ranges = [
   ["today", "ဒီနေ့"],
   ["yesterday", "မနေ့က"],
   ["week", "ဒီအပတ်"],
+  ["lastweek", "ပြီးခဲ့တဲ့အပတ်"],
   ["month", "ဒီလ"],
 ];
 

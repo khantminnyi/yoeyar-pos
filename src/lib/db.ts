@@ -168,6 +168,44 @@ create table if not exists joined (
   tab_id integer not null references tabs(id)
 );
 
+-- things bought for the kitchen. low = put it on the shopping list at this many or fewer
+create table if not exists stock_items (
+  id integer primary key,
+  name text not null,
+  unit text not null,
+  low real not null default 0,
+  active integer not null default 1
+);
+
+-- fix is a recount, its qty is what was really there. day is the 5am start of the day it belongs to
+create table if not exists stock_moves (
+  id integer primary key,
+  item_id integer not null references stock_items(id),
+  kind text not null check (kind in ('buy','use','fix')),
+  qty real not null,
+  cost integer not null default 0,
+  day integer not null,
+  at integer not null,
+  by integer references staff(id),
+  removed_at integer,
+  removed_by integer
+);
+
+-- wages, rent, the electric bill
+create table if not exists costs (
+  id integer primary key,
+  name text not null,
+  amount integer not null,
+  day integer not null,
+  at integer not null,
+  by integer references staff(id),
+  removed_at integer,
+  removed_by integer
+);
+
+create index if not exists stock_moves_item on stock_moves(item_id, day);
+create index if not exists stock_moves_day on stock_moves(day);
+create index if not exists costs_day on costs(day);
 create index if not exists bill_log_at on bill_log(at);
 create index if not exists tabs_closed on tabs(closed_at);
 create index if not exists cash_moves_at on cash_moves(at);
@@ -248,6 +286,8 @@ function migrate(db: DB) {
   }
   // not in schema, an older db doesn't have the column yet when that runs
   db.exec("create index if not exists lines_changed on lines(changed_from)");
+  // comparing months adds up every bill, this answers it without opening each one
+  db.exec("create index if not exists tabs_paid on tabs(status, closed_at, total)");
   if (!db.prepare("select 1 from pay_methods").get()) {
     const add = db.prepare("insert into pay_methods (name, cash, sort) values (?, ?, ?)");
     [["ငွေသား", 1], ["KBZPay", 0], ["AYA Pay", 0], ["Wave Pay", 0]].forEach(([n, c], i) => add.run(n, c, i));

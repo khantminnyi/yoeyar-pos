@@ -86,6 +86,7 @@ export default function Tables() {
     links.push({ href: "/kitchen?s=drink", label: "လက်ဖက်ရည် ကောင်တာ", icon: "pot" });
     links.push({ href: "/days", label: "ငွေစာရင်း", icon: "cash" });
   }
+  if (me.role === "owner") links.push({ href: "/stock", label: "ပစ္စည်းစာရင်း", icon: "bag" });
   if (me.role === "owner") links.push({ href: "/history", label: "အော်ဒါ မှတ်တမ်း", icon: "list" });
   if (me.role === "owner") links.push({ href: "/admin", label: "မီနူး၊ ဝန်ထမ်း", icon: "menu" });
   links.push({ href: "/guide", label: "သုံးနည်း", icon: "help" });
